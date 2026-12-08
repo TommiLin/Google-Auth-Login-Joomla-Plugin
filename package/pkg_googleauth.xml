@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='utf-8'?>
+<extension type="package" method="upgrade">
+    <name>Google Auth by TommiLin</name>
+    <packagename>googleauth</packagename>
+    <version>1.10.3</version>
+    <creationDate>December 2026</creationDate>
+    <author>Tomilin Serhii</author>
+    <license>GNU General Public License v2 or later</license>
+    <description>Google Auth Login 1.10.3: fresh OAuth attempts, modal consent, configurable expiry, welcome limits and standard Joomla authentication.</description>
+    <scriptfile>script.php</scriptfile>
+    <blockChildUninstall>true</blockChildUninstall>
+    <files folder="packages">
+        <file type="plugin" id="googleauthbridge" group="authentication">plg_authentication_googleauthbridge.zip</file>
+        <file type="plugin" id="googleauth" group="system">plg_system_googleauth.zip</file>
+    </files>
+    <updateservers>
+        <server type="extension" priority="1" name="Google Auth package updates">https://raw.githubusercontent.com/TommiLin/Google-Auth-Login-Joomla-Plugin/main/package-updates.xml</server>
+    </updateservers>
+</extension>

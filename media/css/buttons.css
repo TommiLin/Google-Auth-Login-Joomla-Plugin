@@ -1,0 +1,53 @@
+    .google-login-btn {
+        transition: box-shadow .2s ease;
+    }
+
+    .google-login-btn:hover {
+        border-top-color: #dadce0 !important;
+        border-right-color: #c6c6c6 !important;
+        border-bottom-color: #c6c6c6 !important;
+        border-left-color: #c6c6c6 !important;
+        text-decoration: none !important;
+        box-shadow:
+            0 3px 6px -2px rgba(60,64,67,.30),
+            2px 2px 3px -2px rgba(60,64,67,.18),
+            -2px 2px 3px -2px rgba(60,64,67,.18);
+    }
+
+    /* Per-scheme "lift" on hover: same recipe as the base rule (darker side/bottom edges +
+       soft 3-layer shadow), tuned per scheme. A faint light glow is added to every scheme so the
+       effect stays visible on dark page backgrounds, where a dark shadow cannot be seen. */
+    .google-login-btn.google-login-btn--light:hover {
+        border-top-color: #747775 !important;
+        border-right-color: #5F6160 !important;
+        border-bottom-color: #5F6160 !important;
+        border-left-color: #5F6160 !important;
+        box-shadow:
+            0 3px 6px -2px rgba(60,64,67,.30),
+            2px 2px 3px -2px rgba(60,64,67,.18),
+            -2px 2px 3px -2px rgba(60,64,67,.18),
+            0 0 0 1px rgba(255,255,255,.08),
+            0 4px 14px -4px rgba(255,255,255,.30);
+    }
+
+    .google-login-btn.google-login-btn--dark:hover {
+        border-top-color: #8E918F !important;
+        border-right-color: #AEB0AF !important;
+        border-bottom-color: #AEB0AF !important;
+        border-left-color: #AEB0AF !important;
+        box-shadow:
+            0 3px 6px -2px rgba(0,0,0,.65),
+            2px 2px 3px -2px rgba(0,0,0,.45),
+            -2px 2px 3px -2px rgba(0,0,0,.45),
+            0 0 0 1px rgba(255,255,255,.10),
+            0 4px 14px -4px rgba(255,255,255,.32);
+    }
+
+    .google-login-btn.google-login-btn--neutral:hover {
+        box-shadow:
+            0 3px 6px -2px rgba(60,64,67,.40),
+            2px 2px 3px -2px rgba(60,64,67,.25),
+            -2px 2px 3px -2px rgba(60,64,67,.25),
+            0 0 0 1px rgba(255,255,255,.08),
+            0 4px 14px -4px rgba(255,255,255,.30);
+    }

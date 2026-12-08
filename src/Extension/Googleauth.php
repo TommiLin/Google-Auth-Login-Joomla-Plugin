@@ -22,19 +22,23 @@ use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\User\User;
 use Joomla\CMS\User\UserFactoryInterface;
 use Joomla\CMS\User\UserHelper;
+use Joomla\CMS\Session\Session;
+use Joomla\CMS\Plugin\PluginHelper;
+use Joomla\Plugin\System\Googleauth\Service\IdentityRepository;
 use Joomla\Database\DatabaseAwareTrait;
 use Joomla\Event\SubscriberInterface;
 
 class Googleauth extends CMSPlugin implements SubscriberInterface
 {
     use DatabaseAwareTrait;
+    use WorkflowTrait;
+    use CommunityBuilderTrait;
 
     private const STATE_KEY = 'googleauth.oauth_state';
     private const PENDING_CONSENT_KEY = 'googleauth.pending_consent';
     private const GOOGLE_SUB_PARAM = 'googleauth_sub';
     private const PRIVACY_PARAM = 'google_privacy_accepted';
-    private const STATE_TTL = 600;      // 10 minutes
-    private const CONSENT_TTL = 900;    // 15 minutes
+    private const MAX_STATES = 10;
     private const MAX_AVATAR_BYTES = 3 * 1024 * 1024; // 3 MB
     // Fallback only — the real values live in the plugin's terms_version /
     // privacy_version params so an admin can force re-consent by bumping
@@ -43,12 +47,17 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
 
     /** @var bool|null cached result of the Community Builder table check */
     private ?bool $cbAvailable = null;
+    private static bool $loggerRegistered = false;
+    private string $stateFailure = 'missing';
 
     public static function getSubscribedEvents(): array
     {
         return [
             'onAfterInitialise' => 'onAfterInitialise',
             'onAfterRender' => 'onAfterRender',
+            'onAfterDispatch' => 'onAfterDispatch',
+            'onUserAfterDelete' => 'onUserAfterDelete',
+            'onPageCacheSetCaching' => 'onPageCacheSetCaching',
         ];
     }
 
@@ -56,6 +65,13 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
     {
         $app = $this->getApplication();
         $input = $app->input;
+        if (!$app->isClient('site')) {
+            return;
+        }
+        if ($app->getSession()->get(self::PENDING_CONSENT_KEY)
+            || $app->getSession()->get('googleauth.completion')) {
+            $this->disableCaching();
+        }
 
         if (
             $input->getCmd('option') === 'com_ajax'
@@ -69,13 +85,17 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
     public function onAfterRender(): void
     {
         $app = $this->getApplication();
+        $this->messageLanguage = null;
 
-        if ($app->isClient('administrator')) {
+        if (!$app->isClient('site') || $app->getDocument()->getType() !== 'html') {
             return;
         }
-
+        if ($this->injectPendingConsent()) {
+            return;
+        }
         $user = $app->getIdentity();
         if ($user && $user->id > 0) {
+            $this->injectLinkPanel();
             return;
         }
 
@@ -84,10 +104,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        /*
-         * JReviews AJAX requests must not overwrite the OAuth state issued
-         * for the Google button on the full HTML page.
-         */
+        // Add buttons only to complete HTML responses, not JReviews fragments.
         $input = $app->input;
         $isAjaxRequest = $input->getCmd('format') === 'ajax'
             || $input->getCmd('option') === 'com_ajax'
@@ -99,11 +116,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
 
         $body = $app->getBody();
 
-        /*
-         * Keep the original plugin's state lifecycle: create an OAuth state only
-         * while rendering an actual login surface. This prevents unrelated
-         * background responses from replacing the state stored for a visible button.
-         */
+        // Rendering the button never creates an OAuth state or starts its expiry timer.
         $loginSurfacePattern = '#(?:<form\b[^>]*(?:cbLoginForm|mod-login|login-form|com_comprofiler|jrForm)[^>]*>|<div\b[^>]*(?:jrLoginBox|jrLoginForm|jr-login-form)[^>]*>)#is';
 
         // Any form that posts the standard Joomla login task (hidden task=user.login) is a login form too:
@@ -114,33 +127,12 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $state = bin2hex(random_bytes(32));
-        $this->storeOauthState($state);
-        $app->getSession()->set('googleauth.return_url', Uri::getInstance()->toString(['scheme', 'host', 'port', 'path', 'query']));
-
-        /*
-         * 'select_account' is always kept so the account chooser still
-         * appears. 'consent' additionally forces Google's own permission
-         * screen on every login (re-confirming the requested scopes) and can
-         * be switched off from the plugin's admin settings, independently of
-         * the site's own require_consent (Privacy/Terms) screen.
-         */
-        $promptValues = ['select_account'];
-        if ((bool) $this->params->get('force_google_consent', 1)) {
-            $promptValues[] = 'consent';
-        }
-
-        $googleUrl = 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
-            'client_id' => $clientId,
-            'redirect_uri' => $this->getCallbackUrl(),
-            'response_type' => 'code',
-            'scope' => 'openid email profile',
-            'state' => $state,
-            'prompt' => implode(' ', $promptValues),
-        ], '', '&', PHP_QUERY_RFC3986);
+        $returnUrl = $this->safeReturnUrl(Uri::getInstance()->toString(['scheme', 'host', 'port', 'path', 'query']));
+        $googleUrl = $this->getCallbackUrl() . '&task=start&return=' . rawurlencode(base64_encode($returnUrl))
+            . '&googleauth_language=' . rawurlencode($app->getLanguage()->getTag());
 
         $this->loadLanguage();
-        $buttonText = Text::_('PLG_SYSTEM_GOOGLEAUTH_LOGIN_BUTTON');
+        $buttonText = $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_LOGIN_BUTTON');
 
         // Color schemes from Google's Sign in with Google branding guidelines
         // (Supported button modes: Light, Dark, Neutral). The "G" logo keeps its brand colors.
@@ -211,337 +203,9 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
              . ($isIconOnly ? '' : '<span>' . $buttonLabel . '</span>')
              . '</a></div>';
 
-        $buttonJson = json_encode(
-            $buttonHtml,
-            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-        );
-
-        $injectionScript = <<<'JS'
-<script>
-(function () {
-    'use strict';
-
-    const buttonMarkup = __GOOGLEAUTH_BUTTON_HTML__;
-    const jreviewsSelector = '#jr-login-form form, .jrLoginForm form, .jrLoginBox form, form[name="jrLogin"]';
-    const standardLoginSelector = [
-        'form#login-form',
-        'form.cbLoginForm',
-        'form.mod-login',
-        'form.login-form',
-        'form.com_comprofiler',
-        'form[name="login"]'
-    ].join(',');
-
-    function isJReviewsLoginForm(form) {
-        if (form.matches(jreviewsSelector)) {
-            return true;
-        }
-
-        // JReviews' "Account required" layout has a generic jrForm class.
-        // The two hidden fields distinguish its login form from review search.
-        return form.classList.contains('jrForm')
-            && form.querySelector('input[name="data[controller]"][value="users"]') !== null
-            && form.querySelector('input[name="data[action]"][value="login"]') !== null;
-    }
-
-    function createButton() {
-        const template = document.createElement('template');
-        template.innerHTML = buttonMarkup.trim();
-
-        return template.content.firstElementChild;
-    }
-
-    function directSiblingButton(form) {
-        const next = form.nextElementSibling;
-
-        return next && next.classList.contains('google-auth-container') ? next : null;
-    }
-
-    function fitReviewLoginButton(form, button) {
-        // Only the compact login form shown while adding a review needs this width.
-        // Sidebar and other JReviews login buttons deliberately keep their current layout.
-        if (!button || !form.closest('#jr-login-form')) {
-            return;
-        }
-
-        const formWidth = Math.ceil(form.getBoundingClientRect().width);
-
-        if (formWidth <= 0) {
-            return;
-        }
-
-        button.style.flexBasis = 'auto';
-        button.style.width = formWidth + 'px';
-        button.style.maxWidth = '100%';
-    }
-
-    function placeJReviewsButton(form) {
-        const scope = form.closest('.jrLoginBox, .jrLoginForm, #jr-login-form') || form.parentElement;
-
-        if (!scope) {
-            return;
-        }
-
-        let button = scope.querySelector('.google-auth-container') || directSiblingButton(form);
-
-        if (!button) {
-            button = createButton();
-        }
-
-        if (button && button.previousElementSibling !== form) {
-            form.insertAdjacentElement('afterend', button);
-        }
-
-        fitReviewLoginButton(form, button);
-    }
-
-    function placeStandardLoginButton(form) {
-        if (isJReviewsLoginForm(form)) {
-            return;
-        }
-
-        let button = form.querySelector('.google-auth-container') || directSiblingButton(form);
-
-        if (!button) {
-            button = createButton();
-        }
-
-        if (!button) {
-            return;
-        }
-
-        const helperLink = form.querySelector(
-            'a[href*="lostpassword"], a[href*="register"]'
-        );
-
-        if (helperLink) {
-            const helperBlock = helperLink.closest(
-                'ul, ol, .login-links, .login-helpers, .forgot-password, .form-group, .control-group'
-            );
-
-            if (helperBlock && helperBlock !== form && helperBlock.parentNode) {
-                if (button.nextElementSibling !== helperBlock) {
-                    helperBlock.parentNode.insertBefore(button, helperBlock);
-                }
-            } else if (button.nextElementSibling !== helperLink) {
-                helperLink.insertAdjacentElement('beforebegin', button);
-            }
-
-            return;
-        }
-
-        const submit = form.querySelector(
-            'button[type="submit"], input[type="submit"], button:not([type])'
-        );
-        const submitBlock = submit && submit.closest(
-            '.control-group, .form-group, .login-button, .jrLoginButton, .uk-margin'
-        );
-
-        if (submitBlock && submitBlock !== form) {
-            if (submitBlock.nextElementSibling !== button) {
-                submitBlock.insertAdjacentElement('afterend', button);
-            }
-        } else if (form.lastElementChild !== button) {
-            form.append(button);
-        }
-    }
-
-    function findSubmit(form) {
-        return form.querySelector(
-            'button[type="submit"], input[type="submit"], button:not([type])'
-        );
-    }
-
-    function matchIconHeight(form, container) {
-        // Icon-only mode (when enabled): make the icon button a square as tall as the form's own submit button.
-        if (!container || container.getAttribute('data-match-height') !== '1') {
-            return;
-        }
-
-        const link = container.querySelector('a');
-        const submit = findSubmit(form);
-
-        if (!link || !submit) {
-            return;
-        }
-
-        const size = Math.round(submit.getBoundingClientRect().height);
-
-        if (size <= 0) {
-            return;
-        }
-
-        const px = size + 'px';
-
-        if (link.style.height !== px) {
-            link.style.width = px;
-            link.style.height = px;
-            link.style.minHeight = '0';
-            link.style.padding = '0';
-        }
-    }
-
-    function matchSubmitStyle(form, container) {
-        // Optional mode: reuse the login form's own submit button classes so the Google button
-        // looks and reacts on hover exactly like the template's button.
-        if (!container || container.getAttribute('data-match-submit') !== '1') {
-            return;
-        }
-
-        const link = container.querySelector('a');
-
-        if (!link || link.getAttribute('data-submit-matched') === '1') {
-            return;
-        }
-
-        const submit = findSubmit(form);
-
-        if (!submit) {
-            return;
-        }
-
-        submit.classList.forEach(function (name) {
-            if (name.indexOf('webauthn') === -1) {
-                link.classList.add(name);
-            }
-        });
-
-        link.setAttribute('data-submit-matched', '1');
-    }
-
-    function matchAllSubmitStyles() {
-        document.querySelectorAll('.google-auth-container').forEach(function (container) {
-            const sibling = container.previousElementSibling;
-            const form = container.closest('form')
-                || (sibling && sibling.tagName === 'FORM' ? sibling : null);
-
-            if (!form) {
-                return;
-            }
-
-            matchSubmitStyle(form, container);
-            matchIconHeight(form, container);
-        });
-    }
-
-    function addGoogleButtons() {
-        document.querySelectorAll('form').forEach(function (form) {
-            if (isJReviewsLoginForm(form)) {
-                placeJReviewsButton(form);
-            }
-        });
-
-        const handled = new Set(document.querySelectorAll(standardLoginSelector));
-        handled.forEach(placeStandardLoginButton);
-
-        // Joomla core login forms whose id/class differ from the fixed selectors above
-        // (e.g. YOOtheme/Cassiopeia render id="login-form-16" with no class or name).
-        // Every one of them posts task=user.login, so detect by that hidden field.
-        document.querySelectorAll('form').forEach(function (form) {
-            if (handled.has(form) || isJReviewsLoginForm(form)) {
-                return;
-            }
-
-            if (form.querySelector('input[name="task"][value="user.login"]') !== null) {
-                placeStandardLoginButton(form);
-            }
-        });
-
-        matchAllSubmitStyles();
-    }
-
-    function start() {
-        addGoogleButtons();
-
-        // Recalculate when the form becomes visible or the viewport changes.
-        window.addEventListener('resize', addGoogleButtons);
-        document.addEventListener('click', function () {
-            window.setTimeout(addGoogleButtons, 0);
-        });
-
-        let scheduled = false;
-        const observer = new MutationObserver(function () {
-            if (scheduled) {
-                return;
-            }
-
-            scheduled = true;
-            window.setTimeout(function () {
-                scheduled = false;
-                addGoogleButtons();
-            }, 0);
-        });
-
-        observer.observe(document.body, { childList: true, subtree: true });
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', start, { once: true });
-    } else {
-        start();
-    }
-})();
-</script>
-JS;
-
-        $injectionScript = str_replace('__GOOGLEAUTH_BUTTON_HTML__', (string) $buttonJson, $injectionScript);
-
-        $hoverCss = '
-<style>
-    .google-login-btn {
-        transition: box-shadow .2s ease;
-    }
-
-    .google-login-btn:hover {
-        border-top-color: #dadce0 !important;
-        border-right-color: #c6c6c6 !important;
-        border-bottom-color: #c6c6c6 !important;
-        border-left-color: #c6c6c6 !important;
-        text-decoration: none !important;
-        box-shadow:
-            0 3px 6px -2px rgba(60,64,67,.30),
-            2px 2px 3px -2px rgba(60,64,67,.18),
-            -2px 2px 3px -2px rgba(60,64,67,.18);
-    }
-
-    /* Per-scheme "lift" on hover: same recipe as the base rule (darker side/bottom edges +
-       soft 3-layer shadow), tuned per scheme. A faint light glow is added to every scheme so the
-       effect stays visible on dark page backgrounds, where a dark shadow cannot be seen. */
-    .google-login-btn.google-login-btn--light:hover {
-        border-top-color: #747775 !important;
-        border-right-color: #5F6160 !important;
-        border-bottom-color: #5F6160 !important;
-        border-left-color: #5F6160 !important;
-        box-shadow:
-            0 3px 6px -2px rgba(60,64,67,.30),
-            2px 2px 3px -2px rgba(60,64,67,.18),
-            -2px 2px 3px -2px rgba(60,64,67,.18),
-            0 0 0 1px rgba(255,255,255,.08),
-            0 4px 14px -4px rgba(255,255,255,.30);
-    }
-
-    .google-login-btn.google-login-btn--dark:hover {
-        border-top-color: #8E918F !important;
-        border-right-color: #AEB0AF !important;
-        border-bottom-color: #AEB0AF !important;
-        border-left-color: #AEB0AF !important;
-        box-shadow:
-            0 3px 6px -2px rgba(0,0,0,.65),
-            2px 2px 3px -2px rgba(0,0,0,.45),
-            -2px 2px 3px -2px rgba(0,0,0,.45),
-            0 0 0 1px rgba(255,255,255,.10),
-            0 4px 14px -4px rgba(255,255,255,.32);
-    }
-
-    .google-login-btn.google-login-btn--neutral:hover {
-        box-shadow:
-            0 3px 6px -2px rgba(60,64,67,.40),
-            2px 2px 3px -2px rgba(60,64,67,.25),
-            -2px 2px 3px -2px rgba(60,64,67,.25),
-            0 0 0 1px rgba(255,255,255,.08),
-            0 4px 14px -4px rgba(255,255,255,.30);
-    }
-</style>';
+        $hoverCss = '<link rel="stylesheet" href="' . $this->assetUrl('css/buttons.css') . '">';
+        $injectionScript = '<script defer src="' . $this->assetUrl('js/buttons.js')
+            . '" data-googleauth-button="' . htmlspecialchars($buttonHtml, ENT_QUOTES, 'UTF-8') . '"></script>';
 
         $body = stripos($body, '</head>') !== false
             ? str_replace('</head>', $hoverCss . '</head>', $body)
@@ -556,7 +220,13 @@ JS;
 
     private function handleGoogleCallback(): void
     {
-        if ($this->getApplication()->input->getCmd('task') === 'consent') {
+        $this->disableCaching();
+        $task = $this->getApplication()->input->getCmd('task');
+        if ($task === 'start' || $task === 'link') {
+            $this->startOauth($task === 'link');
+            return;
+        }
+        if ($task === 'consent') {
             $this->handleConsent();
             return;
         }
@@ -567,9 +237,31 @@ JS;
         $code = $input->getString('code', '');
         $state = $input->getString('state', '');
 
-        if ($code === '' || $state === '' || !$this->consumeOauthState($state)) {
-            $this->log('warning', 'oauth_callback', 'Invalid or expired OAuth state');
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_STATE'), 'error');
+        $attempt = $state !== '' ? $this->consumeOauthState($state) : null;
+        if ($attempt === null) {
+            $this->log('warning', 'oauth_callback', 'OAuth state ' . $this->stateFailure);
+            $key = $this->stateFailure === 'expired' ? 'ERR_STATE_EXPIRED' : 'ERR_STATE_MISSING';
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_' . $key), 'warning');
+            return;
+        }
+        $returnUrl = $this->safeReturnUrl((string) ($attempt['return_url'] ?? ''));
+        $oauthError = $input->getString('error', '');
+        if ($oauthError !== '') {
+            $safeError = preg_match('/^[a-z_]{1,64}$/D', $oauthError) ? $oauthError : 'unknown';
+            $this->log('warning', 'oauth_callback', 'Google authorization error: ' . $safeError);
+            $key = $oauthError === 'access_denied' ? 'ERR_CANCELLED' : 'ERR_GOOGLE';
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_' . $key), 'warning');
+            return;
+        }
+        if ($code === '') {
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_STATE'), 'warning');
+            return;
+        }
+        $identity = $app->getIdentity();
+        $linkUserId = (int) ($attempt['link_user_id'] ?? 0);
+        if (($linkUserId > 0 && (!$identity || (int) $identity->id !== $linkUserId || !$this->isMfaComplete()))
+            || ($linkUserId === 0 && $identity && $identity->id > 0)) {
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_ACCOUNT_MISMATCH'), 'warning');
             return;
         }
 
@@ -578,7 +270,7 @@ JS;
 
         if ($clientId === '' || $clientSecret === '') {
             $this->log('error', 'oauth_callback', 'Missing client_id or client_secret configuration');
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_CONFIG'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONFIG'), 'error');
             return;
         }
 
@@ -590,6 +282,7 @@ JS;
                 'client_secret' => $clientSecret,
                 'redirect_uri' => $this->getCallbackUrl(),
                 'grant_type' => 'authorization_code',
+                'code_verifier' => (string) $attempt['verifier'],
             ], '', '&', PHP_QUERY_RFC3986);
             $tokenResponse = $http->post('https://oauth2.googleapis.com/token', $tokenRequest, [
                 'Content-Type' => 'application/x-www-form-urlencoded',
@@ -597,8 +290,8 @@ JS;
             ]);
             $tokenData = json_decode($tokenResponse->body, true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
-            $this->log('error', 'token_exchange', 'Transport/JSON error: ' . $e->getMessage());
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_CONNECT'), 'error');
+            $this->log('error', 'token_exchange', 'Transport/JSON error: ' . get_class($e));
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONNECT'), 'error');
             return;
         }
 
@@ -609,7 +302,7 @@ JS;
                 'Rejected, HTTP ' . (method_exists($tokenResponse, 'getStatusCode') ? $tokenResponse->getStatusCode() : ($tokenResponse->code ?? 0))
                 . ': ' . (string) ($tokenData['error'] ?? 'unknown')
             );
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_TOKEN_REJECTED'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_TOKEN_REJECTED'), 'error');
             return;
         }
 
@@ -620,8 +313,8 @@ JS;
             );
             $profile = json_decode($profileResponse->body, true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
-            $this->log('error', 'userinfo_fetch', 'Transport/JSON error: ' . $e->getMessage());
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_FETCH'), 'error');
+            $this->log('error', 'userinfo_fetch', 'Transport/JSON error: ' . get_class($e));
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_FETCH'), 'error');
             return;
         }
 
@@ -631,7 +324,7 @@ JS;
                 'userinfo_fetch',
                 'Rejected, HTTP ' . (method_exists($profileResponse, 'getStatusCode') ? $profileResponse->getStatusCode() : ($profileResponse->code ?? 0))
             );
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_REJECTED'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_REJECTED'), 'error');
             return;
         }
 
@@ -642,29 +335,39 @@ JS;
 
         if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !$emailVerified || $googleId === '') {
             $this->log('warning', 'userinfo_fetch', 'Email unverified or missing sub claim');
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_UNVERIFIED'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_UNVERIFIED'), 'error');
             return;
         }
 
-        $returnUrl = (string) $session->get('googleauth.return_url', Uri::root());
+        if ($linkUserId > 0) {
+            $this->finishAccountLink($linkUserId, $googleId, $avatarUrl, $returnUrl);
+            return;
+        }
 
         try {
             $result = $this->resolveGoogleAccount($email, (string) ($profile['name'] ?? ''), $googleId, $avatarUrl);
         } catch (\Throwable $e) {
-            $this->log('error', 'resolve_account', $e->getMessage());
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_PREPARE_USER'), 'error');
+            $this->log('error', 'resolve_account', get_class($e));
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PREPARE_USER'), 'error');
             return;
         }
 
         if ($result === null) {
             $this->log('warning', 'resolve_account', 'Email already linked to a different Google account');
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_LINKED'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_LINKED'), 'error');
+            return;
+        }
+
+        if (($result['type'] === 'new' && (bool) $app->get('offline', false))
+            || ($result['type'] === 'existing' && !$this->canAccessSite($result['user']))) {
+            $key = (bool) $app->get('offline', false) ? 'ERR_OFFLINE' : 'ERR_LOGIN_DENIED';
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_' . $key), 'warning');
             return;
         }
 
         if ($result['type'] === 'existing' && !$result['requiresConsent']) {
             if (!$this->loginUser($result['user'])) {
-                $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
+                $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
                 return;
             }
 
@@ -675,11 +378,11 @@ JS;
             try {
                 $this->syncCommunityBuilderUser((int) $result['user']->id, $avatarUrl);
             } catch (\Throwable $e) {
-                $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $result['user']->id . ': ' . $e->getMessage());
+                $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $result['user']->id . ': ' . get_class($e));
             }
 
             $this->log('info', 'login', 'User #' . $result['user']->id . ' logged in');
-            $this->redirectAfterLogin(Text::_('PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS'), $returnUrl, false);
+            $this->redirectAfterLogin('', $returnUrl, false);
             return;
         }
 
@@ -705,18 +408,18 @@ JS;
             try {
                 $user = $this->createGoogleUser($newUserData);
             } catch (\Throwable $e) {
-                $this->log('error', 'create_user', $e->getMessage());
-                $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_PREPARE_USER'), 'error');
+                $this->log('error', 'create_user', get_class($e));
+                $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PREPARE_USER'), 'error');
                 return;
             }
 
             if (!$this->loginUser($user)) {
-                $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
+                $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
                 return;
             }
 
             $this->log('info', 'login', 'User #' . $user->id . ' logged in (consent not required)');
-            $this->redirectAfterLogin(Text::_('PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS'), $returnUrl, true);
+            $this->redirectAfterLogin('', $returnUrl, true);
             return;
         }
 
@@ -733,26 +436,17 @@ JS;
     private function resolveGoogleAccount(string $email, string $name, string $googleId, string $avatarUrl = ''): ?array
     {
         $user = $this->findUserByGoogleId($googleId);
-
         if ($user !== null) {
             return $this->describeExistingAccount($user);
         }
-
-        $user = $this->findUserByEmail($email);
-        if ($user !== null) {
-            $storedGoogleId = (string) $user->getParam(self::GOOGLE_SUB_PARAM, '');
-            if ($storedGoogleId !== '' && !hash_equals($storedGoogleId, $googleId)) {
-                return null;
-            }
-
-            // Existing accounts are linked (Google ID / CB sync written) only after Accept.
-            return $this->describeExistingAccount($user);
+        // Matching email never grants access to an existing account.
+        if ($this->findUserByEmail($email) !== null) {
+            return null;
         }
-
-        return [
-            'type' => 'new',
-            'requiresConsent' => (bool) $this->params->get('require_consent', 1),
-        ];
+        if (!(bool) ComponentHelper::getParams('com_users')->get('allowUserRegistration', 0)) {
+            throw new \RuntimeException('Site registration is disabled');
+        }
+        return ['type' => 'new', 'requiresConsent' => (bool) $this->params->get('require_consent', 1)];
     }
 
     /** @return array{type:'existing', user: User, requiresConsent: bool, renewalReason: ?string} */
@@ -794,14 +488,15 @@ JS;
         };
     }
 
-    /**
-     * Creates the Joomla user + CB profile for a brand-new Google sign-up.
-     * Only ever called from handleConsent() after Accept.
-     *
-     * @param array{email:string,name:string,googleId:string,avatarUrl:string} $data
-     */
-    private function createGoogleUser(array $data): User
+    /** Creates a Joomla user and identity atomically; optional notifications and CB sync follow commit. */
+    private function createGoogleUser(array $data, ?string $consent = null): User
     {
+        if ((bool) $this->getApplication()->get('offline', false)) {
+            throw new \RuntimeException('Site is offline; new Google registration is unavailable');
+        }
+        if (!(bool) ComponentHelper::getParams('com_users')->get('allowUserRegistration', 0)) {
+            throw new \RuntimeException('Site registration is disabled');
+        }
         $user = new User();
         $user->set('name', $data['name'] !== '' ? $data['name'] : 'Google User');
         $user->set('username', $this->makeUniqueUsername($data['email']));
@@ -811,10 +506,23 @@ JS;
         $user->set('block', 0);
         $user->set('activation', '');
         $user->set('registerDate', Factory::getDate()->toSql());
+        // Kept for backwards compatibility; the indexed identity table is authoritative.
         $user->setParam(self::GOOGLE_SUB_PARAM, $data['googleId']);
+        if ($consent !== null) {
+            $user->setParam(self::PRIVACY_PARAM, $consent);
+        }
 
-        if (!$user->save()) {
-            throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_CREATE_FAILED'));
+        $db = $this->getDatabase();
+        $db->transactionStart();
+        try {
+            if (!$user->save()) {
+                throw new \RuntimeException($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CREATE_FAILED'));
+            }
+            $this->identities()->link((int) $user->id, $data['googleId'], $consent);
+            $db->transactionCommit();
+        } catch (\Throwable $e) {
+            $db->transactionRollback();
+            throw $e;
         }
 
         $this->log('info', 'create_user', 'Created Joomla user #' . $user->id . ' from Google sign-up');
@@ -826,14 +534,14 @@ JS;
         try {
             $this->notifyAdminsAboutNewUser((int) $user->id);
         } catch (\Throwable $e) {
-            $this->log('error', 'notify_admins', 'Admin notification failed for user #' . $user->id . ': ' . $e->getMessage());
+            $this->log('error', 'notify_admins', 'Admin notification failed for user #' . $user->id . ': ' . get_class($e));
         }
 
         try {
             $this->syncCommunityBuilderUser((int) $user->id, $data['avatarUrl']);
         } catch (\Throwable $e) {
             // CB integration is optional: the account is still created and usable.
-            $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $user->id . ': ' . $e->getMessage());
+            $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $user->id . ': ' . get_class($e));
         }
 
         return $user;
@@ -893,27 +601,14 @@ JS;
                     $this->log('error', 'notify_admins', 'Mail to admin #' . $adminId . ' was not sent');
                 }
             } catch (\Throwable $e) {
-                $this->log('error', 'notify_admins', 'Mail to admin #' . $adminId . ' failed: ' . $e->getMessage());
+                $this->log('error', 'notify_admins', 'Mail to admin #' . $adminId . ' failed: ' . get_class($e));
             }
         }
     }
 
     private function getDefaultRegisteredGroupId(): int
     {
-        $configured = (int) $this->params->get('default_group', 0);
-        if ($configured > 0) {
-            return $configured;
-        }
-
-        // Fall back to Joomla's standard "Registered" group instead of hardcoding an id.
-        $db = $this->getDatabase();
-        $query = $db->getQuery(true)
-            ->select($db->quoteName('id'))
-            ->from($db->quoteName('#__usergroups'))
-            ->where($db->quoteName('title') . ' = ' . $db->quote('Registered'));
-        $id = (int) $db->setQuery($query)->loadResult();
-
-        return $id > 0 ? $id : 2;
+        return (int) ComponentHelper::getParams('com_users')->get('new_usertype', 2);
     }
 
     /**
@@ -930,10 +625,14 @@ JS;
             'renewal_reason' => $subject['renewal_reason'] ?? null,
             'token' => $token,
             'created_at' => time(),
-            'return_url' => $returnUrl !== '' ? $returnUrl : Uri::root(),
+            'return_url' => $this->safeReturnUrl($returnUrl),
+            'link_only' => !empty($subject['link_only']),
+            'terms_version' => $this->currentTermsVersion(),
+            'privacy_version' => $this->currentPrivacyVersion(),
+            'language_tag' => $this->messageLanguage ?? \Joomla\Plugin\System\Googleauth\Service\PluginMessages::canonicalTag($this->getApplication()->getLanguage()->getTag()),
         ];
         $this->getApplication()->getSession()->set(self::PENDING_CONSENT_KEY, $pending);
-        $this->getApplication()->redirect($this->getCallbackUrl() . '&task=consent');
+        $this->getApplication()->redirect($this->consentDisplayUrl($pending['return_url']));
     }
 
     private function handleConsent(): void
@@ -942,11 +641,16 @@ JS;
         $app = $this->getApplication();
         $session = $app->getSession();
         $pending = $session->get(self::PENDING_CONSENT_KEY, []);
+        if (is_array($pending) && !empty($pending['language_tag'])) {
+            $this->messageLanguage = \Joomla\Plugin\System\Googleauth\Service\PluginMessages::canonicalTag((string) $pending['language_tag']);
+        }
 
-        if ($app->input->getCmd('cancel') === '1') {
+        if (strtoupper($app->input->getMethod()) === 'POST' && $app->input->post->getInt('cancel') === 1
+            && hash_equals((string) ($pending['token'] ?? ''), $app->input->post->getString('consent_token', ''))
+            && !empty($pending['token'])) {
             $returnUrl = (string) ($pending['return_url'] ?? Uri::root());
             $session->clear(self::PENDING_CONSENT_KEY);
-            $this->getApplication()->redirect($returnUrl);
+            $this->getApplication()->redirect($this->safeReturnUrl($returnUrl));
             return;
         }
 
@@ -959,16 +663,32 @@ JS;
         $isExistingUser = $userId > 0 && (string) ($pending['google_id'] ?? '') !== '';
         $isNewUser = $userId === 0 && is_array($newUserData);
         $renewalReason = $pending['renewal_reason'] ?? null;
-
-        if ($token === '' || (!$isExistingUser && !$isNewUser)) {
+        if (!empty($pending['link_only']) && ((int) $app->getIdentity()->id !== $userId || !$this->isMfaComplete())) {
             $session->clear(self::PENDING_CONSENT_KEY);
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_SESSION_EXPIRED'), 'warning');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_ACCOUNT_MISMATCH'), 'warning');
+            return;
+        }
+        if (empty($pending['link_only']) && $app->getIdentity()->id > 0) {
+            $session->clear(self::PENDING_CONSENT_KEY);
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_ACCOUNT_MISMATCH'), 'warning');
             return;
         }
 
-        if ($createdAt <= 0 || (time() - $createdAt) > self::CONSENT_TTL) {
+        if ($token === '' || (!$isExistingUser && !$isNewUser)) {
             $session->clear(self::PENDING_CONSENT_KEY);
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_EXPIRED'), 'warning');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_SESSION_EXPIRED'), 'warning');
+            return;
+        }
+        if ((bool) $app->get('offline', false)
+            && ($isNewUser || !$this->canAccessSite($this->loadUser($userId)))) {
+            $session->clear(self::PENDING_CONSENT_KEY);
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_OFFLINE'), 'warning');
+            return;
+        }
+
+        if ($createdAt <= 0 || (time() - $createdAt) > $this->ttl('consent_ttl', 15)) {
+            $session->clear(self::PENDING_CONSENT_KEY);
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_EXPIRED'), 'warning');
             return;
         }
 
@@ -983,328 +703,131 @@ JS;
         if (!hash_equals($token, $submittedToken)) {
             // Someone is replaying/forging the form — treat as expired rather than re-rendering.
             $session->clear(self::PENDING_CONSENT_KEY);
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_EXPIRED'), 'warning');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_EXPIRED'), 'warning');
             return;
         }
 
         if (!$accepted) {
-            $this->renderConsentPage($token, Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_REQUIRED'), $returnUrl, $renewalReason);
+            $this->renderConsentPage($token, 'PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_REQUIRED', $returnUrl, $renewalReason);
             return;
         }
 
+        if ((string) ($pending['terms_version'] ?? '') !== $this->currentTermsVersion()
+            || (string) ($pending['privacy_version'] ?? '') !== $this->currentPrivacyVersion()) {
+            $pending['terms_version'] = $this->currentTermsVersion();
+            $pending['privacy_version'] = $this->currentPrivacyVersion();
+            $pending['token'] = bin2hex(random_bytes(32));
+            $session->set(self::PENDING_CONSENT_KEY, $pending);
+            $this->renderConsentPage($pending['token'], 'PLG_SYSTEM_GOOGLEAUTH_ERR_DOCS_CHANGED', $returnUrl, 'both');
+            return;
+        }
         $consentParam = json_encode([
             'accepted_terms' => true,
             'accepted_at' => gmdate('c'),
-            'terms_version' => $this->currentTermsVersion(),
-            'privacy_version' => $this->currentPrivacyVersion(),
+            'terms_version' => $pending['terms_version'],
+            'privacy_version' => $pending['privacy_version'],
         ], JSON_THROW_ON_ERROR);
 
         try {
             if ($isNewUser) {
                 /** @var array{email:string,name:string,googleId:string,avatarUrl:string} $newUserData */
-                $user = $this->createGoogleUser($newUserData);
-                $user->setParam(self::PRIVACY_PARAM, $consentParam);
-                if (!$user->save()) {
-                    $this->log('error', 'consent', 'User::save() failed for new user #' . $user->id . ': ' . $user->getError());
-                    throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_SAVE_CONSENT'));
-                }
-                $user = $this->loadUser((int) $user->id);
+                $user = $this->createGoogleUser($newUserData, $consentParam);
             } else {
                 $googleId = (string) $pending['google_id'];
                 $user = $this->loadUser($userId);
-                if ($user->id !== $userId) {
-                    throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_USER_NOT_FOUND'));
+                if ((int) $user->id !== $userId || !$this->canAccessSite($user)) {
+                    throw new \RuntimeException('Account is unavailable');
                 }
-                $storedGoogleId = (string) $user->getParam(self::GOOGLE_SUB_PARAM, '');
-                if ($storedGoogleId !== '' && !hash_equals($storedGoogleId, $googleId)) {
-                    throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_ACCOUNT_MISMATCH'));
-                }
-
-                $user->setParam(self::GOOGLE_SUB_PARAM, $googleId);
-                $user->setParam(self::PRIVACY_PARAM, $consentParam);
-
-                if (!$user->save()) {
-                    // Most commonly hit by Super User accounts: Joomla's User::save()
-                    // refuses to modify ANY field of a Super User account unless the
-                    // *acting* identity (Factory::getUser()) is itself a Super User —
-                    // and nobody is logged in yet at this point in the flow. Rather than
-                    // fake the acting identity (which would affect ACL checks for
-                    // anything else that happens to run mid-request), fall back to a
-                    // narrow, params-only update instead. See saveGoogleAuthData() for
-                    // the full rationale and its own independent safety checks.
-                    $this->log(
-                        'info',
-                        'consent',
-                        'User::save() failed for user #' . $userId . ' (' . $user->getError() . '); falling back to saveGoogleAuthData()'
-                    );
-
-                    $this->saveGoogleAuthData($userId, $googleId, $consentParam);
-                    // $user already holds the correct params in memory (set above) —
-                    // the fallback only needed to actually persist them, since save()
-                    // didn't. No reload needed.
-                }
+                $this->saveGoogleAuthData($userId, $googleId, $consentParam);
 
                 try {
                     $this->syncCommunityBuilderUser((int) $user->id, (string) ($pending['avatar_url'] ?? ''));
                 } catch (\Throwable $e) {
                     // CB integration is optional — do not block login on it.
-                    $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $user->id . ': ' . $e->getMessage());
+                    $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $user->id . ': ' . get_class($e));
                 }
             }
         } catch (\Throwable $e) {
-            $this->log('error', 'consent', $e->getMessage());
+            $this->log('error', 'consent', get_class($e));
             $session->clear(self::PENDING_CONSENT_KEY);
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_SAVE_CONSENT_FAIL'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_SAVE_CONSENT_FAIL'), 'error');
             return;
         }
 
         $session->clear(self::PENDING_CONSENT_KEY);
+        if (!empty($pending['link_only'])) {
+            $app->enqueueMessage($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_MSG_LINKED'), 'message');
+            $app->redirect($this->safeReturnUrl($returnUrl));
+            return;
+        }
 
         if (!$this->loginUser($user)) {
-            $this->redirectHome(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
             return;
         }
 
         $this->log('info', 'login', 'User #' . $user->id . ' logged in after consent');
-        $this->redirectAfterLogin(Text::_('PLG_SYSTEM_GOOGLEAUTH_MSG_CONSENT_SAVED'), $returnUrl, $isNewUser);
+        $this->redirectAfterLogin('consent', $returnUrl, $isNewUser);
     }
 
-    /**
-     * Persists this plugin's two params (googleauth_sub, google_privacy_accepted) for an
-     * EXISTING Joomla user via a narrow, direct UPDATE of #__users.params — bypassing
-     * User::save() entirely.
-     *
-     * Why this exists: Joomla's User::save() refuses to modify ANY field — including a
-     * completely harmless params key — on a Super Users account unless the *acting*
-     * identity (Factory::getUser()) is itself a Super User (confirmed by Joomla's own
-     * docs: changing even just a Super User's language preference "will fail ... if
-     * you're not logged on as a Super User"). Nobody is logged in yet at this point in
-     * the OAuth flow, so save() is silently rejected for admin accounts. This method is
-     * only ever reached from handleConsent() as a fallback AFTER a normal
-     * $user->save() attempt has already failed — ordinary accounts never touch it.
-     *
-     * Safety invariants, all enforced here independently of whatever the caller did:
-     *  - Only the `params` column is ever written. username/email/password/groups/
-     *    block/registerDate and everything else are untouched — this cannot be used to
-     *    gain any Joomla privilege, since ACL is derived entirely from group
-     *    membership, never from params.
-     *  - Every existing key already in the user's params JSON is preserved as-is; only
-     *    this plugin's own two keys are added/overwritten. Other extensions'/Joomla's
-     *    own settings (editor, timezone, 2FA config, ...) travel through unchanged.
-     *  - The Google-ID conflict check is re-verified here against the value actually
-     *    stored in the database at write time — not whatever the caller's in-memory
-     *    User object holds (which may already carry the new, not-yet-persisted value)
-     *    — so this method stays safe even if called from somewhere else in the future.
-     *  - Corrupt existing JSON is never silently discarded; it's treated as a hard
-     *    failure and logged rather than risking data loss.
-     *
-     * @throws \RuntimeException on a missing user, a corrupt existing params blob, or
-     *                           a conflicting Google account (see class docblock rules).
-     */
+    /** Persists consent in the dedicated identity table without modifying Joomla user params. */
     private function saveGoogleAuthData(int $userId, string $googleId, string $consentParam): void
     {
-        if ($userId <= 0) {
-            throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_USER_NOT_FOUND'));
-        }
-
-        if ($googleId === '') {
-            throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_ACCOUNT_MISMATCH'));
-        }
-
-        $db = $this->getDatabase();
-
-        // Read the row directly and fresh — never trust an in-memory User object here,
-        // since the caller may already have set the new googleauth_sub locally (not
-        // yet persisted) on its own copy before falling back to this method.
-        $query = $db->getQuery(true)
-            ->select($db->quoteName('id') . ', ' . $db->quoteName('params'))
-            ->from($db->quoteName('#__users'))
-            ->where($db->quoteName('id') . ' = ' . (int) $userId);
-        $row = $db->setQuery($query)->loadObject();
-
-        if ($row === null) {
-            throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_USER_NOT_FOUND'));
-        }
-
-        $rawParams = (string) ($row->params ?? '');
-        $params = [];
-
-        if ($rawParams !== '') {
-            $decoded = json_decode($rawParams, true);
-
-            if (!is_array($decoded)) {
-                $this->log(
-                    'error',
-                    'save_google_auth_data',
-                    'Existing params JSON for user #' . $userId . ' is corrupt; refusing to touch it'
-                );
-                throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_SAVE_CONSENT'));
-            }
-
-            $params = $decoded;
-        }
-
-        $storedGoogleId = (string) ($params[self::GOOGLE_SUB_PARAM] ?? '');
-
-        if ($storedGoogleId !== '' && !hash_equals($storedGoogleId, $googleId)) {
-            throw new \RuntimeException(Text::_('PLG_SYSTEM_GOOGLEAUTH_ERR_ACCOUNT_MISMATCH'));
-        }
-
-        // Only ever touch this plugin's own two keys — every other key (editor,
-        // timezone, other extensions' settings, ...) passes through unchanged.
-        $params[self::GOOGLE_SUB_PARAM] = $googleId;
-        $params[self::PRIVACY_PARAM] = $consentParam;
-
-        $newParamsJson = json_encode($params, JSON_THROW_ON_ERROR);
-
-        $query = $db->getQuery(true)
-            ->update($db->quoteName('#__users'))
-            ->set($db->quoteName('params') . ' = ' . $db->quote($newParamsJson))
-            ->where($db->quoteName('id') . ' = ' . (int) $userId);
-
-        $db->setQuery($query)->execute();
-
-        $this->log(
-            'info',
-            'save_google_auth_data',
-            'Updated googleauth params for user #' . $userId . ' via direct UPDATE (User::save() fallback)'
-        );
+        $this->identities()->link($userId, $googleId, $consentParam);
     }
 
     private function renderConsentPage(string $token, string $error = '', string $returnUrl = '', ?string $renewalReason = null): void
-{
-    $this->loadLanguage();
-    $message = $error === '' ? '' : '<p class="googleauth-error" role="alert">' . htmlspecialchars($error, ENT_QUOTES, 'UTF-8') . '</p>';
-    $cancelUrl = $this->getCallbackUrl() . '&task=consent&cancel=1';
-
-    $titleKey = match ($renewalReason) {
-        'terms' => 'PLG_SYSTEM_GOOGLEAUTH_RENEWAL_TERMS_TITLE',
-        'privacy' => 'PLG_SYSTEM_GOOGLEAUTH_RENEWAL_PRIVACY_TITLE',
-        'both' => 'PLG_SYSTEM_GOOGLEAUTH_RENEWAL_BOTH_TITLE',
-        default => 'PLG_SYSTEM_GOOGLEAUTH_TITLE',
-    };
-    $descriptionKey = match ($renewalReason) {
-        'terms' => 'PLG_SYSTEM_GOOGLEAUTH_RENEWAL_TERMS_DESCRIPTION',
-        'privacy' => 'PLG_SYSTEM_GOOGLEAUTH_RENEWAL_PRIVACY_DESCRIPTION',
-        'both' => 'PLG_SYSTEM_GOOGLEAUTH_RENEWAL_BOTH_DESCRIPTION',
-        default => 'PLG_SYSTEM_GOOGLEAUTH_DESCRIPTION',
-    };
-    
-    $privacyUrl = $this->getConfiguredUrl('privacy_link');
-    $termsUrl = $this->getConfiguredUrl('terms_link');
-    
-    $privacyLabel = Text::_('PLG_SYSTEM_GOOGLEAUTH_PRIVACY_LABEL');
-    $termsLabel = Text::_('PLG_SYSTEM_GOOGLEAUTH_TERMS_LABEL');
-    
-    $privacyLink = $privacyUrl !== ''
-        ? '<a href="' . htmlspecialchars($privacyUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer">' . $privacyLabel . '</a>'
-        : $privacyLabel;
-        
-    $termsLink = $termsUrl !== ''
-        ? '<a href="' . htmlspecialchars($termsUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener noreferrer">' . $termsLabel . '</a>'
-        : $termsLabel;
-        
-    $checkboxText = match ($renewalReason) {
-        'privacy' => sprintf(Text::_('PLG_SYSTEM_GOOGLEAUTH_TERMS_CHECKBOX_PRIVACY_ONLY'), $privacyLink),
-        'terms' => sprintf(Text::_('PLG_SYSTEM_GOOGLEAUTH_TERMS_CHECKBOX_TERMS_ONLY'), $termsLink),
-        default => sprintf(Text::_('PLG_SYSTEM_GOOGLEAUTH_TERMS_CHECKBOX'), $privacyLink, $termsLink),
-    };
-
-$html = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    . '<title>' . Text::_($titleKey) . '</title><style>'
-    . ':root{color-scheme:light}'
-    . '.googleauth-overlay{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:rgba(15,23,42,.58);font-family:Arial,sans-serif}'
-    . '.googleauth-modal{position:relative;width:min(100%,500px);padding:32px;border-radius:18px;background:#fff;box-shadow:0 24px 70px rgba(15,23,42,.3);color:#172033}'
-    . '.googleauth-close{position:absolute;top:14px;right:14px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;border-radius:50%;color:#64748b;text-decoration:none;transition:all .2s ease}'
-    . '.googleauth-close:hover{background:#f1f5f9;color:#0f172a}'
-    . '.googleauth-close svg{width:20px;height:20px;fill:currentColor}'
-    . '.googleauth-icon{display:grid;place-items:center;width:48px;height:48px;margin-bottom:18px;border-radius:50%;background:#e8f0fe;color:#4285f4;font-size:25px;font-weight:700}'
-    . '.googleauth-modal h1{margin:0 0 12px;font-size:24px;line-height:1.25}'
-    . '.googleauth-modal p{margin:0 0 22px;color:#5a6475;line-height:1.55}'
-    . '.googleauth-check{display:flex;gap:11px;align-items:flex-start;padding:14px;border:1px solid #dbe2ee;border-radius:10px;background:#f8fafc;color:#334155;font-size:14px;line-height:1.5;cursor:pointer}'
-    . '.googleauth-check input{width:18px;height:18px;margin:2px 0 0;accent-color:#4285f4;flex:none}'
-    . '.googleauth-check a{color:#2563eb;text-decoration:none}'
-    . '.googleauth-check a:hover{text-decoration:underline}'
-    . '.googleauth-submit{width:100%;margin-top:20px;padding:12px 18px;border:0;border-radius:9px;background:#4285f4;color:#fff;font-weight:700;font-size:15px;cursor:pointer}'
-    . '.googleauth-submit:hover{background:#3374df}'
-    . '.googleauth-error{padding:10px 12px;border-radius:8px;background:#fff1f2!important;color:#be123c!important;font-size:14px}'
-    . '@media(max-width:480px){.googleauth-modal{padding:24px;border-radius:14px}.googleauth-close{top:10px;right:10px}}'
-    . '</style></head><body>'
-    . '<div class="googleauth-overlay" role="dialog" aria-modal="true" aria-labelledby="googleauth-title">'
-    . '<main class="googleauth-modal">'
-    . '<a href="' . htmlspecialchars($cancelUrl, ENT_QUOTES, 'UTF-8') . '" class="googleauth-close" aria-label="' . Text::_('JCLOSE') . '">'
-    . '<svg viewBox="0 0 24 24" aria-hidden="true">'
-    . '<path d="M18.3 5.71a1 1 0 0 0-1.41 0L12 10.59 7.11 5.7A1 1 0 0 0 5.7 7.11L10.59 12l-4.9 4.89a1 1 0 1 0 1.42 1.41L12 13.41l4.89 4.89a1 1 0 0 0 1.41-1.41L13.41 12l4.89-4.89a1 1 0 0 0 0-1.4z"/>'
-    . '</svg>'
-    . '</a>'
-    . '<h1 id="googleauth-title">' . Text::_($titleKey) . '</h1>'
-    . '<p>' . Text::_($descriptionKey) . '</p>'
-    . $message
-    . '<form method="post" action="' . htmlspecialchars($this->getCallbackUrl() . '&task=consent', ENT_QUOTES, 'UTF-8') . '">'
-    . '<input type="hidden" name="consent_token" value="' . htmlspecialchars($token, ENT_QUOTES, 'UTF-8') . '">'
-    . '<label class="googleauth-check">'
-    . '<input type="checkbox" name="accept_terms" value="1" required>'
-    . '<span>' . $checkboxText . '</span>'
-    . '</label>'
-    . '<button class="googleauth-submit" type="submit">'
-    . Text::_('PLG_SYSTEM_GOOGLEAUTH_SUBMIT_BUTTON')
-    . '</button>'
-    . '</form>'
-    . '</main>'
-    . '</div>'
-    . '</body></html>';
-
-echo $html;
-$this->getApplication()->close();
+    {
+        $this->disableCaching();
+        $pending = (array) $this->getApplication()->getSession()->get(self::PENDING_CONSENT_KEY, []);
+        $pending['error_key'] = $error;
+        unset($pending['error']);
+        $pending['renewal_reason'] = $renewalReason;
+        $this->getApplication()->getSession()->set(self::PENDING_CONSENT_KEY, $pending);
+        // Explicit fallback and non-JavaScript POST errors still work as standalone HTML.
+        if ((string) $this->params->get('consent_display', 'modal') === 'page') {
+            $this->getApplication()->setHeader('Content-Type', 'text/html; charset=utf-8', true);
+            $this->getApplication()->sendHeaders();
+            echo $this->consentMarkup($pending, true);
+            $this->getApplication()->close();
+            return;
+        }
+        $this->getApplication()->redirect($this->consentDisplayUrl($returnUrl));
     }
 
-    /**
-     * NOTE: Joomla's own $app->login() only works through password-based authentication
-     * plugins, so it cannot be used for an already-verified Google identity. This mirrors
-     * what other Joomla social-login extensions do: fork the session, load the identity,
-     * and then fire the standard 'onUserAfterLogin' event so ACL caches, audit/logging
-     * plugins, and anything else listening for a login still run as they would for a
-     * normal login. We deliberately do NOT force `com_users.mfa_checked = 0` any more,
-     * since that silently bypasses any MFA method the account may already have configured
-     * — if the site requires MFA for this account, the standard com_users MFA challenge
-     * should still trigger on the next privileged action instead of being skipped here.
-     */
+    /** Uses the standard Joomla login pipeline via the one-use authentication bridge. */
     private function loginUser(User $user): bool
     {
         $app = $this->getApplication();
-        $session = $app->getSession();
-
-        if ($user->id <= 0 || (int) $user->block === 1 || !$user->authorise('core.login.site')) {
+        if (!$this->canAccessSite($user)
+            || !PluginHelper::isEnabled('authentication', 'googleauthbridge')) {
             return false;
         }
-
-        if (method_exists($session, 'fork')) {
-            $session->fork();
-        } elseif (method_exists($session, 'regenerate')) {
-            $session->regenerate(true);
-        }
-
-        $user->guest = 0;
-        $session->set('user', $user);
-        $app->loadIdentity($user);
-
-        if ($app->get('session_metadata', true)) {
-            $app->checkSession();
-        }
-
-        $user->setLastVisit();
-
+        $ticket = bin2hex(random_bytes(32));
+        $session = $app->getSession();
+        $session->set('googleauth.login_ticket', [
+            'hash' => hash('sha256', $ticket), 'user_id' => (int) $user->id,
+            'username' => $user->username, 'created_at' => time(),
+        ]);
         try {
-            \Joomla\CMS\Plugin\PluginHelper::importPlugin('user');
-            $app->triggerEvent('onUserAfterLogin', [[
-                'user' => $user,
-                'responseType' => 'GoogleAuth',
-            ]]);
+            // The bridge authenticates only this server-created, one-use ticket.
+            // Joomla runs authorisation, user login events, session rotation and MFA setup.
+            $result = $app->login([
+                'username' => $user->username, 'password' => '', 'googleauth_ticket' => $ticket,
+            ], ['remember' => false, 'autoregister' => false, 'silent' => false]);
+            $success = $result === true && (int) $app->getIdentity()->id === (int) $user->id
+                && $this->canAccessSite($app->getIdentity());
+            if (!$success) {
+                $this->clearFailedLogin();
+            }
+            return $success;
         } catch (\Throwable $e) {
-            $this->log('warning', 'login', 'onUserAfterLogin listeners failed: ' . $e->getMessage());
+            $this->clearFailedLogin();
+            $this->log('error', 'login', 'Joomla login pipeline failed');
+            return false;
+        } finally {
+            $session->clear('googleauth.login_ticket');
         }
-
-        return true;
     }
 
     private function currentTermsVersion(): string
@@ -1322,9 +845,10 @@ $this->getApplication()->close();
     /** @return array{accepted_terms?:bool,accepted_at?:string,terms_version?:string,privacy_version?:string}|null */
     private function getConsentRecord(User $user): ?array
     {
-        $value = $user->getParam(self::PRIVACY_PARAM, '');
-        $params = is_string($value) && $value !== '' ? json_decode($value, true) : null;
-        return is_array($params) ? $params : null;
+        $row = $this->identities()->byUser((int) $user->id);
+        $value = $row['consent_record'] ?? '';
+        $decoded = $value !== '' ? json_decode($value, true) : null;
+        return is_array($decoded) ? $decoded : null;
     }
 
     /**
@@ -1360,14 +884,15 @@ $this->getApplication()->close();
 
     private function findUserByGoogleId(string $googleId): ?User
     {
-        $db = $this->getDatabase();
-        $query = $db->getQuery(true)
-            ->select($db->quoteName('id'))
-            ->from($db->quoteName('#__users'))
-            // escape(..., true) neutralizes the LIKE wildcards % and _ (and backslashes) in the Google ID.
-            ->where($db->quoteName('params') . ' LIKE ' . $db->quote('%"' . self::GOOGLE_SUB_PARAM . '":"' . $db->escape($googleId, true) . '"%', false));
-        $userId = (int) $db->setQuery($query)->loadResult();
-        return $userId > 0 ? $this->loadUser($userId) : null;
+        $id = $this->identities()->userIdForSub($googleId);
+        if ($id <= 0) {
+            return null;
+        }
+        $user = $this->loadUser($id);
+        if ((int) $user->id !== $id) {
+            throw new \RuntimeException('Linked account no longer exists');
+        }
+        return $user;
     }
 
     private function findUserByEmail(string $email): ?User
@@ -1412,297 +937,6 @@ $this->getApplication()->close();
         return filter_var($url, FILTER_VALIDATE_URL) && preg_match('#^https?://#i', $url) ? $url : '';
     }
 
-    private function isCommunityBuilderAvailable(): bool
-    {
-        if ($this->cbAvailable !== null) {
-            return $this->cbAvailable;
-        }
-
-        $db = $this->getDatabase();
-        $cbTable = $db->getPrefix() . 'comprofiler';
-
-        return $this->cbAvailable = in_array($cbTable, $db->getTableList(), true);
-    }
-
-    private function syncCommunityBuilderUser(int $userId, string $avatarUrl = ''): void
-    {
-        if (!$this->isCommunityBuilderAvailable()) {
-            return;
-        }
-
-        $db = $this->getDatabase();
-
-        $joomlaUser = $this->loadUser($userId);
-        $nameParts = explode(' ', trim($joomlaUser->name), 2);
-        $firstName = $nameParts[0] ?? $joomlaUser->username;
-        $lastName = $nameParts[1] ?? '';
-
-        // Проверяем, существует ли уже запись в CB
-        $query = $db->getQuery(true)
-            ->select($db->quoteName('id') . ', ' . $db->quoteName('avatar'))
-            ->from($db->quoteName('#__comprofiler'))
-            ->where($db->quoteName('id') . ' = ' . (int) $userId);
-
-        $db->setQuery($query);
-        $cbUser = $db->loadObject();
-        $exists = $cbUser !== null;
-
-        $avatarFileName = '';
-
-        // Google's avatar is only ever applied when the CB profile doesn't exist yet.
-        // Once created, the user's avatar (whatever they set it to, including "none") is theirs —
-        // subsequent logins must never overwrite it, even if it's currently empty.
-        if ($avatarUrl !== '' && !$exists) {
-            $avatarFileName = $this->downloadCommunityBuilderAvatar($userId, $avatarUrl);
-        }
-
-        if ($exists) {
-            $query = $db->getQuery(true)
-                ->update($db->quoteName('#__comprofiler'))
-                ->set($db->quoteName('confirmed') . ' = 1')
-                ->set($db->quoteName('approved') . ' = 1')
-                ->set($db->quoteName('firstname') . ' = ' . $db->quote($firstName))
-                ->set($db->quoteName('lastname') . ' = ' . $db->quote($lastName));
-
-            if ($avatarFileName !== '') {
-                $query->set($db->quoteName('avatar') . ' = ' . $db->quote($avatarFileName))
-                      ->set($db->quoteName('avatarapproved') . ' = 1');
-            }
-
-            $query->where($db->quoteName('id') . ' = ' . (int) $userId);
-        } else {
-            $columns = [
-                $db->quoteName('id'),
-                $db->quoteName('user_id'),
-                $db->quoteName('confirmed'),
-                $db->quoteName('approved'),
-                $db->quoteName('firstname'),
-                $db->quoteName('lastname')
-            ];
-
-            $values = [
-                (int) $userId,
-                (int) $userId,
-                1,
-                1,
-                $db->quote($firstName),
-                $db->quote($lastName)
-            ];
-
-            if ($avatarFileName !== '') {
-                $columns[] = $db->quoteName('avatar');
-                $columns[] = $db->quoteName('avatarapproved');
-                $values[] = $db->quote($avatarFileName);
-                $values[] = 1;
-            }
-
-            $query = $db->getQuery(true)
-                ->insert($db->quoteName('#__comprofiler'))
-                ->columns($columns)
-                ->values(implode(', ', $values));
-        }
-
-        $db->setQuery($query);
-        $db->execute();
-    }
-
-    /**
-     * Fetches raw avatar bytes, trying Joomla's HTTP client first and falling back to a
-     * redirect-following request if that fails — Google's avatar URLs (googleusercontent.com)
-     * commonly 30x-redirect, which Joomla's default HTTP client does not always follow.
-     * Unlike the original plugin's fallback, TLS certificate verification is never disabled.
-     */
-    private function fetchAvatarBytes(string $avatarUrl): string
-    {
-        try {
-            $response = HttpFactory::getHttp()->get($avatarUrl);
-            if ($this->isSuccessfulResponse($response) && !empty($response->body)) {
-                return $response->body;
-            }
-            $this->log('info', 'avatar_download', 'Primary HTTP client returned no usable body, trying fallback');
-        } catch (\Throwable $e) {
-            $this->log('info', 'avatar_download', 'Primary HTTP client failed (' . $e->getMessage() . '), trying fallback');
-        }
-
-        if (function_exists('curl_init')) {
-            $ch = curl_init($avatarUrl);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS => 5,
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => 10,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-            ]);
-            $body = curl_exec($ch);
-            $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $error = curl_error($ch);
-            curl_close($ch);
-
-            if ($body !== false && $httpCode >= 200 && $httpCode < 300 && $body !== '') {
-                return $body;
-            }
-
-            $this->log('warning', 'avatar_download', 'curl fallback failed: HTTP ' . $httpCode . ($error !== '' ? ', ' . $error : ''));
-        } else {
-            $ctx = stream_context_create([
-                'http' => ['method' => 'GET', 'timeout' => 10, 'follow_location' => 1],
-                // Certificate verification stays ON — this is not the insecure fallback the
-                // original plugin used.
-                'ssl' => ['verify_peer' => true, 'verify_peer_name' => true],
-            ]);
-
-            $body = file_get_contents($avatarUrl, false, $ctx);
-            if ($body !== false && $body !== '') {
-                return $body;
-            }
-
-            $this->log('warning', 'avatar_download', 'stream_context fallback returned no data');
-        }
-
-        return '';
-    }
-
-    /**
-     * Downloads the Google avatar, enforces a size cap, and confirms the payload is really
-     * an image before writing it to disk. Returns the generated filename, or '' if anything
-     * about the download was rejected.
-     */
-    private function downloadCommunityBuilderAvatar(int $userId, string $avatarUrl): string
-    {
-        $imageContent = $this->fetchAvatarBytes($avatarUrl);
-
-        if ($imageContent === '') {
-            return '';
-        }
-
-        if (strlen($imageContent) > self::MAX_AVATAR_BYTES) {
-            $this->log('warning', 'avatar_download', 'Avatar exceeds size limit');
-            return '';
-        }
-
-        $imageInfo = @getimagesizefromstring($imageContent);
-        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-
-        if ($imageInfo === false || !in_array($imageInfo['mime'] ?? '', $allowedMimes, true)) {
-            $this->log('warning', 'avatar_download', 'Rejected: content is not a recognised image type');
-            return '';
-        }
-
-        $mime = $imageInfo['mime'];
-        $extension = match ($mime) {
-            'image/png' => 'png',
-            'image/webp' => 'webp',
-            'image/gif' => 'gif',
-            default => 'jpg',
-        };
-
-        $uploadDir = JPATH_ROOT . '/images/comprofiler/';
-
-        if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
-            $this->log('error', 'avatar_download', 'Failed to create upload directory: ' . $uploadDir);
-            return '';
-        }
-
-        if (!is_writable($uploadDir)) {
-            $this->log('error', 'avatar_download', 'Upload directory is not writable: ' . $uploadDir);
-            return '';
-        }
-
-        if (extension_loaded('gd')) {
-            // Normalise everything to JPEG so the stored file extension always matches its content.
-            $jpegContent = $this->convertImageToJpeg($imageContent, $mime);
-
-            if ($jpegContent !== null) {
-                $avatarFileName = $userId . '_' . substr(md5(uniqid('', true)), 0, 13) . '.jpg';
-                $destination = $uploadDir . $avatarFileName;
-
-                if (file_put_contents($destination, $jpegContent) === false) {
-                    $this->log('error', 'avatar_download', 'Failed to write avatar file: ' . $destination);
-                    return '';
-                }
-
-                $thumbnail = $this->makeThumbnail($jpegContent, 100, 100);
-                if ($thumbnail === null || file_put_contents($uploadDir . 'tn' . $avatarFileName, $thumbnail) === false) {
-                    $this->log('warning', 'avatar_download', 'Failed to write avatar thumbnail: ' . $destination);
-                }
-
-                return $avatarFileName;
-            }
-
-            $this->log('warning', 'avatar_download', 'GD conversion failed, falling back to storing original bytes');
-        } else {
-            $this->log('info', 'avatar_download', 'GD extension not available, storing original image bytes as-is');
-        }
-
-        // GD unavailable (or conversion failed): still store the file, using its real
-        // extension, rather than dropping the avatar entirely. It has already passed the
-        // size cap and a genuine getimagesizefromstring() check above, so this is safe —
-        // just not re-encoded/resized.
-        $avatarFileName = $userId . '_' . substr(md5(uniqid('', true)), 0, 13) . '.' . $extension;
-        $destination = $uploadDir . $avatarFileName;
-
-        if (file_put_contents($destination, $imageContent) === false) {
-            $this->log('error', 'avatar_download', 'Failed to write avatar file: ' . $destination);
-            return '';
-        }
-
-        if (copy($destination, $uploadDir . 'tn' . $avatarFileName) === false) {
-            $this->log('warning', 'avatar_download', 'Failed to write avatar thumbnail copy: ' . $destination);
-        }
-
-        return $avatarFileName;
-    }
-
-    private function convertImageToJpeg(string $imageContent, string $mime): ?string
-    {
-        $source = @imagecreatefromstring($imageContent);
-        if ($source === false) {
-            return null;
-        }
-
-        // Flatten transparency (PNG/WebP/GIF) onto white before JPEG export.
-        $width = imagesx($source);
-        $height = imagesy($source);
-        $flattened = imagecreatetruecolor($width, $height);
-        imagefill($flattened, 0, 0, imagecolorallocate($flattened, 255, 255, 255));
-        imagecopy($flattened, $source, 0, 0, 0, 0, $width, $height);
-        imagedestroy($source);
-
-        ob_start();
-        $ok = imagejpeg($flattened, null, 85);
-        $jpeg = ob_get_clean();
-        imagedestroy($flattened);
-
-        return $ok ? $jpeg : null;
-    }
-
-    private function makeThumbnail(string $jpegContent, int $maxWidth, int $maxHeight): ?string
-    {
-        $source = @imagecreatefromstring($jpegContent);
-        if ($source === false) {
-            return null;
-        }
-
-        $srcWidth = imagesx($source);
-        $srcHeight = imagesy($source);
-        $ratio = min($maxWidth / $srcWidth, $maxHeight / $srcHeight, 1);
-        $dstWidth = max(1, (int) round($srcWidth * $ratio));
-        $dstHeight = max(1, (int) round($srcHeight * $ratio));
-
-        $thumb = imagecreatetruecolor($dstWidth, $dstHeight);
-        imagecopyresampled($thumb, $source, 0, 0, 0, 0, $dstWidth, $dstHeight, $srcWidth, $srcHeight);
-        imagedestroy($source);
-
-        ob_start();
-        $ok = imagejpeg($thumb, null, 85);
-        $thumbContent = ob_get_clean();
-        imagedestroy($thumb);
-
-        return $ok ? $thumbContent : null;
-    }
-
     private function usernameExists(string $username): bool
     {
         $db = $this->getDatabase();
@@ -1740,16 +974,15 @@ $this->getApplication()->close();
      */
     private function redirectAfterLogin(string $message, string $returnUrl, bool $isNewUser): void
     {
-        $this->getApplication()->enqueueMessage($message, 'message');
-
-        try {
-            $target = $this->resolveRedirectUrl($returnUrl, $isNewUser);
-        } catch (\Throwable $e) {
-            $this->log('error', 'redirect', 'Could not resolve redirect target: ' . $e->getMessage());
-            $target = Uri::root();
-        }
-
-        $this->getApplication()->redirect($target !== '' ? $target : Uri::root());
+        $app = $this->getApplication();
+        $target = $this->resolveRedirectUrl($returnUrl, $isNewUser);
+        $app->getSession()->set('googleauth.completion', [
+            'user_id' => (int) $app->getIdentity()->id, 'consent' => $message === 'consent',
+            'created_at' => time(),
+        ]);
+        $app->getSession()->set('com_users.return_url', $target);
+        // A normal HTML request lets Joomla enforce captive / mandatory MFA first.
+        $app->redirect($target);
     }
 
     private function resolveRedirectUrl(string $returnUrl, bool $isNewUser): string
@@ -1786,7 +1019,7 @@ $this->getApplication()->close();
                     return Uri::root();
                 }
 
-                return $returnUrl;
+                return $this->safeReturnUrl($returnUrl);
         }
     }
 
@@ -1809,57 +1042,58 @@ $this->getApplication()->close();
         }
 
         if (preg_match('#^https?://#i', $url) === 1) {
-            return $url;
+            return $this->safeReturnUrl($url);
         }
 
         if (str_starts_with($url, 'index.php?')) {
             return Route::_($url, false);
         }
 
-        return rtrim(Uri::root(), '/') . '/' . ltrim($url, '/');
+        return $this->safeReturnUrl($url);
     }
 
     /**
      * Stores a new OAuth state alongside its timestamp, keeping several concurrently
      * valid states so that logging in from two tabs/windows does not clobber each other.
      */
-    private function storeOauthState(string $state): void
+    private function storeOauthState(string $state, array $attempt): void
     {
         $session = $this->getApplication()->getSession();
         $states = (array) $session->get(self::STATE_KEY, []);
         $now = time();
-
-        // Drop anything expired while we're here so the session value doesn't grow forever.
-        $states = array_filter($states, static fn ($timestamp) => ($now - (int) $timestamp) <= self::STATE_TTL);
-        $states[$state] = $now;
-
+        $states = array_filter($states, fn ($item) => is_array($item)
+            && $now - (int) ($item['created_at'] ?? 0) <= $this->ttl('oauth_state_ttl', 10));
+        $states = array_slice($states, -(self::MAX_STATES - 1), null, true);
+        $attempt['created_at'] = $now;
+        $attempt['language_tag'] = $attempt['language_tag'] ?? $this->messageLanguage
+            ?? \Joomla\Plugin\System\Googleauth\Service\PluginMessages::canonicalTag($this->getApplication()->getLanguage()->getTag());
+        $states[$state] = $attempt;
         $session->set(self::STATE_KEY, $states);
     }
 
     /**
      * Validates and consumes a single OAuth state, removing it so it cannot be replayed.
      */
-    private function consumeOauthState(string $state): bool
+    private function consumeOauthState(string $state): ?array
     {
         $session = $this->getApplication()->getSession();
         $states = (array) $session->get(self::STATE_KEY, []);
-
-        if (!isset($states[$state])) {
-            return false;
+        $attempt = $states[$state] ?? null;
+        if (is_array($attempt) && !empty($attempt['language_tag'])) {
+            $this->messageLanguage = \Joomla\Plugin\System\Googleauth\Service\PluginMessages::canonicalTag((string) $attempt['language_tag']);
         }
-
-        $timestamp = (int) $states[$state];
         unset($states[$state]);
         $session->set(self::STATE_KEY, $states);
-
-        return (time() - $timestamp) <= self::STATE_TTL;
+        if (!is_array($attempt) || empty($attempt['verifier'])) {
+            $this->stateFailure = 'missing';
+            return null;
+        }
+        if (time() - (int) ($attempt['created_at'] ?? 0) > $this->ttl('oauth_state_ttl', 10)) {
+            $this->stateFailure = 'expired';
+            return null;
+        }
+        return $attempt;
     }
-
-    /**
-     * Logs a plugin lifecycle event without ever writing secrets (client_secret,
-     * access/ID tokens, passwords, or the raw Google profile) to the Joomla log.
-     */
-    private static bool $loggerRegistered = false;
 
     private function log(string $level, string $stage, string $message): void
     {

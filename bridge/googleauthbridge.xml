@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<extension type="plugin" group="authentication" method="upgrade">
+    <name>Authentication - Google Auth Bridge</name>
+    <element>googleauthbridge</element>
+    <version>1.10.3</version>
+    <creationDate>December 2026</creationDate>
+    <author>Tomilin Serhii</author>
+    <license>GNU General Public License v2 or later</license>
+    <description>One-use server-side authentication bridge for System - Google Auth. Keep enabled together with the system plugin.</description>
+    <namespace path="src">Joomla\Plugin\Authentication\Googleauthbridge</namespace>
+    <files>
+        <folder plugin="googleauthbridge">services</folder>
+        <folder>src</folder>
+        <filename>LICENSE.txt</filename>
+    </files>
+</extension>

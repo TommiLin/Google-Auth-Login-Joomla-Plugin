@@ -1,0 +1,6 @@
+/.build/
+/tests/release/
+/tests/preview/
+/tests/image-fixture/
+__pycache__/
+*.pyc

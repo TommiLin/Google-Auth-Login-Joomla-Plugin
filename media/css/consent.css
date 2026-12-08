@@ -1,0 +1,46 @@
+.googleauth-overlay,.googleauth-overlay *{box-sizing:border-box}
+.googleauth-overlay{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:20px;background:rgba(15,23,42,.4);font:16px/1.5 Arial,sans-serif;isolation:isolate}
+.googleauth-modal{position:relative;width:min(100%,520px);max-height:calc(100dvh - 40px);overflow:auto;padding:36px 30px 24px;border-radius:18px;background:#fff;box-shadow:0 24px 70px rgba(15,23,42,.3);color:#172033}
+.googleauth-modal h1{margin:0 35px 14px 0;font-size:24px;line-height:1.3;color:#172033}
+.googleauth-modal p{margin:0 0 20px;color:#475569}
+.googleauth-check{display:flex;align-items:flex-start;gap:12px;padding:14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;font-size:14px}
+.googleauth-check input{flex:none;width:18px;height:18px;margin:3px 0 0;accent-color:#2563eb}
+.googleauth-check a{color:#1d4ed8;text-decoration:underline}
+.googleauth-submit{width:100%;margin-top:20px;padding:12px 18px;border:0;border-radius:9px;background:#2563eb;color:#fff;font:600 16px/1.5 Arial,sans-serif;cursor:pointer}
+.googleauth-submit:hover{background:#1d4ed8}
+.googleauth-close{position:absolute;top:10px;right:12px;border:0;background:transparent;color:#475569;font:28px/1 Arial,sans-serif;padding:8px;cursor:pointer}
+.googleauth-cancel{display:block;margin:12px auto 0;background:transparent;border:0;padding:8px;color:#334155;text-decoration:underline;font:inherit;cursor:pointer}
+.googleauth-modal :focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+.googleauth-error{padding:12px;border-radius:8px;background:#fff1f2;color:#9f1239!important}
+.googleauth-locked{overflow:hidden!important}
+@media(max-width:480px){.googleauth-overlay{padding:12px}.googleauth-modal{padding:32px 20px 18px;max-height:calc(100dvh - 24px)}}
+
+.googleauth-blur-0{--googleauth-blur:0px}
+.googleauth-blur-1{--googleauth-blur:1px}
+.googleauth-blur-2{--googleauth-blur:2px}
+.googleauth-blur-3{--googleauth-blur:3px}
+.googleauth-blur-4{--googleauth-blur:4px}
+.googleauth-blur-5{--googleauth-blur:5px}
+.googleauth-blur-6{--googleauth-blur:6px}
+.googleauth-blur-7{--googleauth-blur:7px}
+.googleauth-blur-8{--googleauth-blur:8px}
+.googleauth-blur-9{--googleauth-blur:9px}
+.googleauth-blur-10{--googleauth-blur:10px}
+.googleauth-blur-11{--googleauth-blur:11px}
+.googleauth-blur-12{--googleauth-blur:12px}
+.googleauth-blur-13{--googleauth-blur:13px}
+.googleauth-blur-14{--googleauth-blur:14px}
+.googleauth-blur-15{--googleauth-blur:15px}
+.googleauth-blur-16{--googleauth-blur:16px}
+.googleauth-blur-17{--googleauth-blur:17px}
+.googleauth-blur-18{--googleauth-blur:18px}
+.googleauth-blur-19{--googleauth-blur:19px}
+.googleauth-blur-20{--googleauth-blur:20px}
+.googleauth-blur-21{--googleauth-blur:21px}
+.googleauth-blur-22{--googleauth-blur:22px}
+.googleauth-blur-23{--googleauth-blur:23px}
+.googleauth-blur-24{--googleauth-blur:24px}
+
+/* Blur actual page layers, avoiding live backdrop sampling in the overlay. */
+.googleauth-background{filter:blur(var(--googleauth-background-blur,8px))!important}
+.googleauth-overlay .googleauth-modal:focus,.googleauth-overlay .googleauth-modal:focus-visible{outline:none!important}

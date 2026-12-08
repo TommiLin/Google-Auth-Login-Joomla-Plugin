@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<updates>
+    <update>
+        <name>Google Auth by TommiLin</name>
+        <description>Google Auth package for Joomla; main system plugin and authentication bridge.</description>
+        <element>pkg_googleauth</element>
+        <type>package</type>
+        <version>1.10.3</version>
+        <infourl title="Release notes">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/tag/v1.10.3</infourl>
+        <downloads>
+            <downloadurl type="full" format="zip">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/download/v1.10.3/Google-Auth-Login-Joomla-Package-1.10.3.zip</downloadurl>
+        </downloads>
+        <sha256>90d6c0a28da1d404d554e3e8d1526855fd24808753bf764643c6afadbd9fea5a</sha256>
+        <targetplatform name="joomla" version="(4\.4|5\.[0-9]+|6\.[0-9]+).*" regexp="1" />
+        <php_minimum>8.1</php_minimum>
+        <maintainer>TommiLin</maintainer>
+    </update>
+</updates>
