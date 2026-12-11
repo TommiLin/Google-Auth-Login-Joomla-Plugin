@@ -1,0 +1,127 @@
+GOOGLE AUTH BY TOMMILIN
+Version 1.10.3
+
+INSTALLATION AND UPGRADE
+
+Install Google-Auth-Login-Joomla-Package-1.10.3.zip using Joomla's extension installer. Upgrade over the existing installation without uninstalling the main plugin. Back up the site files and database first and validate the upgrade on a staging site. Clear Joomla, template, CDN and browser caches afterwards.
+
+The single installer contains two plugins:
+  - Authentication - Google Auth by TommiLin: group system, element googleauth.
+  - Authentication - Google Auth Bridge: group authentication, element googleauthbridge.
+
+The system plugin owns the Google buttons, OAuth callbacks, consent dialog, welcome messages and profile integration. The authentication bridge consumes a one-use server-side ticket and passes the verified identity into Joomla's standard login pipeline. Joomla then handles authorization, user login events, session rotation and MFA. Both plugins must remain enabled. The bridge has no separate settings.
+
+The installer enables the bridge and preserves the main plugin's enabled state. Enable the main plugin manually on a new installation. Existing OAuth settings, identity links, consent records and welcome counters are preserved or migrated.
+
+The migration from 1.10.2 is a manual installation of the complete package. The legacy updates.xml feed remains a single-plugin feed and does not offer a cross-type automatic upgrade. Once the package is installed, future package versions use package-updates.xml.
+
+REQUIREMENTS
+
+The code targets Joomla 4.4, 5.x and 6.x, with PHP 8.1 or the newer PHP version required by the installed Joomla release. Joomla 3 and Joomla 4.0-4.3 are not supported by this package. MySQL/MariaDB and PostgreSQL installation schemas are provided. HTTPS is required for the site and Google callback.
+
+PHP cURL is required for Google avatar import. Without cURL, login still works without importing the photo. GD is optional and is used for conversion and thumbnails.
+
+GOOGLE OAUTH SETUP
+
+Create a Web application OAuth client in Google Cloud Console and configure its consent screen for the scopes openid email profile. Register this exact redirect URI, replacing the domain:
+
+  https://your-site.com/index.php?option=com_ajax&plugin=googleauth&group=system&format=raw
+
+Enter the Client ID and Client Secret in the main plugin settings. The callback address has not changed from 1.10.2. The client secret is used only on the server.
+
+SIGN-IN TIME LIMITS
+
+The OAuth attempt lifetime and consent waiting time are independently configurable from 1 to 120 minutes. Defaults are 10 and 15 minutes respectively.
+
+The OAuth timer begins when the visitor clicks the Google button. Leaving a page idle before clicking does not use up that timer. Each attempt receives a fresh one-use state and PKCE verifier. Up to ten simultaneous attempts are retained, each with its own return URL.
+
+The consent timer starts after the Google profile is received. Changing a lifetime setting also affects pending attempts. These settings do not extend Joomla's session lifetime or Google's authorization-code lifetime; either can expire sooner. Idle time for an already signed-in user is controlled by Joomla's global session configuration.
+
+SITE CONSENT
+
+The site's consent dialog can appear over the real page or on a standalone page. The adjustable background blur ranges from 0 to 24 pixels, with a default of 8. Background elements use filter: blur(), while the dialog remains sharp. The plugin does not use backdrop-filter for this effect.
+
+The dialog keeps keyboard focus inside, blocks background interaction and prevents page scrolling while JavaScript is active. The card itself has no dotted focus outline; controls retain visible keyboard-focus indicators.
+
+Clicking the blurred background does not dismiss the dialog. This prevents an accidental click from cancelling sign-in. The close button, Cancel button and Escape perform an explicit server-side cancellation using the pending consent token. Hiding the dialog alone is never treated as acceptance.
+
+Confirmation and cancellation forms work without JavaScript. Without JavaScript, the background is darkened without the additional blur or focus-management behavior. A standalone-page mode is available for templates that need it.
+
+When consent is required, a new account is created only after confirmation. Increase the policy or terms version whenever the corresponding text or link changes. A document-version change while a form is open requires another confirmation.
+
+There is one pending consent record per Joomla session. If two different consent forms are opened concurrently, the last form is the valid one; stale tokens are rejected.
+
+The source page language is stored with the server-side OAuth attempt and restored for callback messages. Consent errors are stored as translation keys and translated when displayed. Switching the language of the page with the dialog also updates its visible message language. User-facing English, Russian and Ukrainian translations remain supported.
+
+WELCOME MESSAGES
+
+By default, a detailed welcome is shown for the first three completed Google sign-ins, followed by a short confirmation. Configure a limit from 0 to 100 or choose a detailed message on every sign-in. A limit of zero selects the short confirmation immediately in limited mode.
+
+For identities migrated from 1.10.2, choose whether to start counting after the upgrade or use the short confirmation immediately. The latter option takes priority even over the every-sign-in mode.
+
+Only two message editors are visible: detailed welcome and short confirmation for Joomla's configured site/frontend language. This is the site language in com_languages, not the administrator interface language or another visitor's selected page language. Other language values are preserved without displaying their editors or labels.
+
+Each editor shows the effective, editable text: the saved value or its default translation. Changing the site language and reopening the settings shows that language's saved text, or its default if no custom text exists. Returning to a previously edited language restores its saved text. Clear a field and save to restore its default. Editors accept plain text, not HTML, with a 2000-character editor limit.
+
+The labels identify the current frontend language and its code, for example:
+  Detailed welcome - current frontend language (ru-RU)
+
+At sign-in, the visitor receives the message for the language of the current page. The server-side counter is shared across devices and advances only when a detailed message is prepared after successful sign-in and required MFA. Reloading the page does not advance it. Detailed messages in every-sign-in mode also count if the configuration later switches back to limited mode.
+
+Consent saved confirmation is added separately and does not depend on the welcome limit. A document update does not reset the welcome counter.
+
+COMMUNITY BUILDER
+
+If the Community Builder table is available, a missing profile is created automatically with approved=1 and confirmed=1. Existing names, profile data and approval/confirmation statuses are preserved.
+
+A Google photo is imported only when the existing avatar is empty or NULL. A populated avatar is never replaced or downloaded again. A download failure leaves the existing profile data unchanged. The old cb_create_profile, cb_sync_names and cb_auto_approve_new switches are no longer used, including values retained from earlier local builds.
+
+Existing pending/moderated profiles are not automatically activated; only new profiles are created active. Profile creation uses direct CB table writes. Sites with additional required fields or custom CB registration handlers should validate those integrations on staging.
+
+EXISTING ACCOUNTS AND IDENTITY STORAGE
+
+Matching email alone does not authorize access to an existing Joomla account. A user without a saved Google link must sign in normally, complete MFA if required, open their own Joomla/CB profile, and choose Link Google account.
+
+Legacy Google links and consent records are migrated from user params into #__googleauth_identities. Unique constraints prevent ambiguous ownership. Reinstallation preserves links, current consent and counters. Conflicting legacy links stop migration and disable the system plugin; resolve the conflict manually and reinstall.
+
+Joomla's Allow User Registration setting and configured new-user group are respected. Standard Joomla user deletion also removes the identity record.
+
+OFFLINE SITE
+
+The plugin enforces core.login.offline while Joomla is offline. Ordinary accounts without that permission cannot complete Google sign-in. The permission is checked before login and independently in the bridge. New Google registration is unavailable while the site is offline.
+
+A pending welcome is not displayed or counted when site access is denied. The actual logged-in identity and required MFA completion are also checked. An account with core.login.offline can sign in if all other checks pass.
+
+The plugin does not replace Joomla's normal password authentication. Its safeguards govern Google Auth login and its own success messages.
+
+CACHING, AVATARS AND DIAGNOSTICS
+
+Return and custom redirect URLs must stay within the site. Pending consent and login completion are excluded from Joomla's standard page cache and responses use no-store. Exclude the googleauth callback and pages with googleauth_consent=1 from third-party/CDN caching too.
+
+Avatar downloads require HTTPS and an allowed Google avatar host. Every redirect is checked. Transfers stop at 3 MB. Image type and dimensions are checked before decoding, with a maximum of 4096 pixels per side and 8 million pixels total. A CB or avatar error is logged without blocking login.
+
+Logs are written to googleauth.log.php in Joomla's configured logging directory. Secrets, state values, tickets and raw profile payloads are not included in diagnostic messages.
+
+The Chrome tab-hover blur artifact was not reproduced on the user's exact Chrome/GPU combination in the test environment. After upgrading, clear caches and recheck both tab hovering and fixed-position background elements on the actual template.
+
+BUILD AND TEST
+
+The source-and-tests ZIP includes the plugin sources, package sources and isolated PHP checks. From its extracted root:
+
+  php -d extension=pdo_sqlite -d extension=curl avatar-tests.php
+
+If those extensions are enabled in php.ini, use:
+
+  php avatar-tests.php
+
+The repository also provides tools/build_release.py for creating the complete package and running checks. See README.md for the build command and optional PHP executable/extension-directory arguments.
+
+The checks use SQLite and mocked Joomla/Google/cURL boundaries. They do not contact the production site or use a real Client Secret. PHP/JavaScript syntax, manifests, translations, archive structure and digests are also checked during release preparation.
+
+These checks are not a live certification of all supported Joomla versions. Validate actual Google OAuth, MFA, MySQL/PostgreSQL migration, template, caching and CB behavior on a staging site.
+
+REMOVAL AND ROLLBACK
+
+Uninstalling the package preserves its identity/consent table. If complete removal is required, remove that data separately after backing it up and confirming it is no longer needed.
+
+For a reliable rollback, restore files and database from the same backup. Installing an old ZIP does not migrate new links and consent back into legacy user params.

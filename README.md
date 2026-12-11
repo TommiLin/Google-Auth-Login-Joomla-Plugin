@@ -4,7 +4,7 @@ Google OAuth 2.0 / OpenID Connect sign-in and registration for Joomla **4.4, 5.x
 
 **Version 1.10.3** · PHP 8.1+ (or the newer version required by your Joomla installation) · GPL v2 or later · Author: Tomilin Serhii.
 
-[Download the latest release](https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/latest) · [Russian installation guide](docs/INSTALL-RU.txt)
+[Download the latest release](https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/latest) · [Installation guide](docs/INSTALL.txt)
 
 ![Login form with the Google button](images/login-form-standard.png)
 
@@ -41,6 +41,7 @@ Enter the Client ID and Client Secret in the main plugin's settings. The callbac
 - A fresh single-use OAuth `state` and PKCE verifier are created **when the button is clicked**, so an idle page does not expire a future login attempt. Up to ten concurrent attempts have separate return URLs.
 - Configurable OAuth and consent lifetimes: **1–120 minutes**, default **10 / 15**. These do not extend the Joomla session or Google's authorization code lifetime.
 - The site's consent can appear over the real page with a **0–24 px background blur**, or on a separate page. Google permission prompts are configured independently.
+- Clicking the blurred background leaves consent open to prevent accidental cancellation; use Cancel, the close button or Escape to cancel.
 - In 1.10.3, actual background elements use `filter: blur()` instead of live `backdrop-filter` sampling. The modal stays sharp; the card's dotted focus outline is suppressed while keyboard focus remains visible on controls.
 - Policy/terms version changes require renewed consent. A document change while a form is open requires another confirmation.
 - Detailed welcome for the first **three** completed Google sign-ins by default, a configurable limit, or every sign-in; later sign-ins receive a short confirmation. MFA must finish before a welcome is counted.

@@ -58,7 +58,7 @@ def main():
     package.mkdir(parents=True)
     for name in ['pkg_googleauth.xml', 'script.php', 'LICENSE.txt']:
         shutil.copyfile(ROOT / 'package' / name, package / name)
-    shutil.copyfile(ROOT / 'docs/INSTALL-RU.txt', package / 'README-RU.txt')
+    shutil.copyfile(ROOT / 'docs/INSTALL.txt', package / 'README.txt')
     (package / 'packages').mkdir()
     archive(system, package / 'packages/plg_system_googleauth.zip')
     archive(bridge, package / 'packages/plg_authentication_googleauthbridge.zip')
@@ -85,8 +85,8 @@ def main():
     args.outdir.mkdir(parents=True, exist_ok=True)
     install = args.outdir / f'Google-Auth-Login-Joomla-Package-{VERSION}.zip'
     archive(package, install)
-    guide = args.outdir / f'Google-Auth-{VERSION}-Инструкция.txt'
-    shutil.copyfile(ROOT / 'docs/INSTALL-RU.txt', guide)
+    guide = args.outdir / f'Google-Auth-{VERSION}-INSTALL.txt'
+    shutil.copyfile(ROOT / 'docs/INSTALL.txt', guide)
     source = args.outdir / f'Google-Auth-Login-{VERSION}-source-and-tests.zip'
     with ZipFile(source, 'w', ZIP_DEFLATED, compresslevel=9) as output:
         for path in sorted((staging / 'release').rglob('*')):
@@ -96,7 +96,7 @@ def main():
             output.write(staging / name, name)
         output.write(ROOT / 'README.md', 'README.md')
         output.write(ROOT / 'LICENSE.txt', 'LICENSE.txt')
-        output.write(ROOT / 'docs/INSTALL-RU.txt', 'README-RU.txt')
+        output.write(ROOT / 'docs/INSTALL.txt', 'INSTALL.txt')
     checksum_lines = []
     for path in [install, source, guide]:
         if path.suffix == '.zip':

@@ -272,6 +272,11 @@ namespace {
     require __DIR__.'/release/system/script.php';
     require __DIR__.'/release/package/script.php';
     function callPrivate($object,$method,...$args){return (new \ReflectionMethod($object,$method))->invoke($object,...$args);}
+    function catalogue($tag,$key){
+        static $catalogues=[];
+        if(!isset($catalogues[$tag]))$catalogues[$tag]=parse_ini_file(__DIR__.'/release/system/language/'.$tag.'/plg_system_googleauth.ini',false,INI_SCANNER_RAW);
+        return $catalogues[$tag][$key];
+    }
     $checks=0;
     function check($condition,$label){global $checks;if(!$condition)throw new \RuntimeException('FAIL: '.$label);$checks++;echo "PASS $label\n";}
     function fixture($params=[]){
@@ -315,7 +320,7 @@ namespace {
     callPrivate($plugin,'storeOauthState','callback',['return_url'=>'https://example.test/article','verifier'=>'proof']);
     $app->input=new Input(['code'=>'test-code','state'=>'callback']);
     callPrivate($plugin,'handleGoogleCallback');
-    check($app->input->getString('error')===null && !array_filter($app->messages, static fn($message) => str_contains($message[0], 'Google не завершил')),
+    check($app->input->getString('error')===null && !array_filter($app->messages, static fn($message) => str_contains($message[0], catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_ERR_GOOGLE'))),
         'successful callback with absent error is not rejected (Joomla null default)');
     check(\Joomla\CMS\Http\HttpFactory::$post['code_verifier']==='proof','token exchange sends matching verifier');
     check((int)$db->pdo->query('SELECT count(*) FROM users')->fetchColumn()===0,'no account created before consent');
@@ -333,7 +338,7 @@ namespace {
     $app->input=new Input;$plugin->onAfterDispatch();
     check((int)$db->pdo->query('SELECT welcome_count FROM googleauth_identities')->fetchColumn()===0,'welcome not counted before MFA');
     $app->session->set('com_users.mfa_checked',1);$plugin->onAfterDispatch();
-    check(str_contains(end($app->messages)[0],'Согласие сохранено.')&&str_contains(end($app->messages)[0],'Никнейм'),'consent and detailed welcome after MFA');
+    check(str_contains(end($app->messages)[0],catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_MSG_CONSENT_ONLY'))&&str_contains(end($app->messages)[0],catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS')),'consent and detailed welcome after MFA');
     check(!$app->session->get('googleauth.completion'),'welcome completion is one use');
     $repo=new \Joomla\Plugin\System\Googleauth\Service\IdentityRepository($db);
     check($repo->claimWelcome(1,3,false,false)&&$repo->claimWelcome(1,3,false,false)&&!$repo->claimWelcome(1,3,false,false),'only first three detailed welcomes');
@@ -411,12 +416,12 @@ namespace {
     [$plugin,$app,$db]=fixture();
     callPrivate($plugin,'storeOauthState','cancelled',['verifier'=>'v']);
     $app->input=new Input(['state'=>'cancelled','error'=>'access_denied']);callPrivate($plugin,'handleGoogleCallback');
-    check(str_contains(end($app->messages)[0],'отменён')&&$app->user->id===0,'Google cancellation has its own message');
+    check(str_contains(end($app->messages)[0],catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_ERR_CANCELLED'))&&$app->user->id===0,'Google cancellation has its own message');
     $app->input=new Input(['state'=>'unknown','code'=>'x']);callPrivate($plugin,'handleGoogleCallback');
-    check(str_contains(end($app->messages)[0],'не найдена'),'missing session has a distinct diagnostic');
+    check(str_contains(end($app->messages)[0],catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_ERR_STATE_MISSING')),'missing session has a distinct diagnostic');
     $app->session->set('googleauth.oauth_state',['expired'=>['created_at'=>time()-601,'verifier'=>'v']]);
     $app->input=new Input(['state'=>'expired','code'=>'x']);callPrivate($plugin,'handleGoogleCallback');
-    check(str_contains(end($app->messages)[0],'Время ожидания'),'expired state has a distinct diagnostic');
+    check(str_contains(end($app->messages)[0],catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_ERR_STATE_EXPIRED')),'expired state has a distinct diagnostic');
     check(str_contains(end(\Joomla\CMS\Log\Log::$messages),'expired'),'expiry diagnosis written to log');
     callPrivate($plugin,'beginConsent',['user_id'=>0,'new_user'=>['email'=>'n@example.test','name'=>'N','googleId'=>'55','avatarUrl'=>'']]);
     $pending=$app->session->get('googleauth.pending_consent');$pending['created_at']=time()-901;$app->session->set('googleauth.pending_consent',$pending);
@@ -495,7 +500,8 @@ namespace {
     callPrivate($plugin,'handleConsent');
     check((int)$db->pdo->query('SELECT count(*) FROM users')->fetchColumn()===0&&!$app->session->get('googleauth.pending_consent'),'switching site offline while consent is open prevents registration');
     // All plugin-owned controls use plugin translations, regardless of core Joomla labels.
-    foreach(['ru-RU'=>'Отмена','uk-UA'=>'Скасувати','en-GB'=>'Cancel'] as $tag=>$cancel){
+    foreach(['ru-RU','uk-UA','en-GB'] as $tag){
+        $cancel=catalogue($tag,'PLG_SYSTEM_GOOGLEAUTH_CANCEL');
         [$plugin,$app,$db]=fixture(); // Each rendered page is a new Joomla request.
         $app->languageTag=$tag;
         \Joomla\CMS\Language\Text::$strings=parse_ini_file(__DIR__.'/release/system/language/'.$tag.'/plg_system_googleauth.ini',false,INI_SCANNER_RAW);
@@ -543,10 +549,10 @@ namespace {
     callPrivate($plugin,'handleConsent');$pending=$app->session->get('googleauth.pending_consent');
     check($pending['error_key']==='PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_REQUIRED'&&!isset($pending['error']),'consent stores translatable error key');
     $html=callPrivate($plugin,'consentMarkup',$pending,true);
-    check(str_contains($html,'lang="ru-RU"')&&str_contains($html,'Необходимо подтвердить согласие'),'standalone consent uses original language after raw POST');
+    check(str_contains($html,'lang="ru-RU"')&&str_contains($html,catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_REQUIRED')),'standalone consent uses original language after raw POST');
     // The same session may then show the modal on a different language page.
     $app->input=new Input(['googleauth_consent'=>1]);$app->body='<html><body>Site</body></html>';$plugin->onAfterRender();
-    check(str_contains($app->body,'Необхідно')&&!str_contains($app->body,'Необходимо'),'modal translates stored error into current routed page language');
+    check(str_contains($app->body,catalogue('uk-UA','PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_REQUIRED'))&&!str_contains($app->body,catalogue('ru-RU','PLG_SYSTEM_GOOGLEAUTH_ERR_CONSENT_REQUIRED')),'modal translates stored error into current routed page language');
     check($app->session->get('googleauth.pending_consent')['language_tag']==='uk-UA','consent records switched page language for next POST');
     check(\Joomla\Plugin\System\Googleauth\Service\PluginMessages::canonicalTag('../../ru-RU')==='en-GB','unrecognised language cannot select arbitrary catalogue path');
     // Editable, language-specific welcome texts and visible effective field values.
@@ -604,7 +610,7 @@ namespace {
     \Joomla\CMS\Language\Text::$strings=parse_ini_file(__DIR__.'/release/system/language/ru-RU/plg_system_googleauth.ini',false,INI_SCANNER_RAW);
     $pending=['token'=>'preview-only','error'=>'','renewal_reason'=>null];
     $markup=callPrivate($plugin,'consentMarkup',$pending,false);
-    $background='<header><strong>Тестовая страница сайта</strong><nav>Главная · Статьи · Профиль</nav></header><main><h1>Добро пожаловать</h1><p>Содержимое страницы остаётся под окном согласия.</p><div class="cards"><article><h2>Новости сообщества</h2><p>Обсуждения, события и новые публикации.</p></article><article><h2>Личный профиль</h2><p>Управление данными и настройками.</p></article></div><button id="background-action">Кнопка на фоне</button><a href="#background">Ссылка на фоне</a></main>';
+    $background='<header><strong>Test site page</strong><nav>Home · Articles · Profile</nav></header><main><h1>Welcome</h1><p>The site content remains behind the consent dialog.</p><div class="cards"><article><h2>Community news</h2><p>Discussions, events and new articles.</p></article><article><h2>Your profile</h2><p>Manage your details and preferences.</p></article></div><button id="background-action">Background button</button><a href="#background">Background link</a></main>';
     $style='<style>body{margin:0;background:#e7eef4;color:#1e293b;font:18px/1.6 Arial}header{padding:24px 7%;background:#153047;color:white;display:flex;justify-content:space-between}main{max-width:1000px;margin:60px auto;padding:20px}h1{font-size:42px}.cards{display:flex;gap:24px}article{padding:40px;background:white;border-radius:16px;flex:1}button{padding:12px}main>a{margin-left:30px}</style>';
     @mkdir(__DIR__.'/preview',0777,true);
     file_put_contents(__DIR__.'/preview/index.html','<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'.$style.'</head><body>'.$background.$markup.'</body></html>');

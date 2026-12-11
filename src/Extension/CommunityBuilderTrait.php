@@ -30,7 +30,7 @@ trait CommunityBuilderTrait
         $firstName = $nameParts[0] ?? $joomlaUser->username;
         $lastName = $nameParts[1] ?? '';
 
-        // Проверяем, существует ли уже запись в CB
+        // Check whether the Community Builder profile already exists.
         $query = $db->getQuery(true)
             ->select($db->quoteName('id') . ', ' . $db->quoteName('avatar'))
             ->from($db->quoteName('#__comprofiler'))
