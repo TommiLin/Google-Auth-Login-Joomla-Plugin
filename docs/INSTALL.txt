@@ -129,3 +129,15 @@ REMOVAL AND ROLLBACK
 Uninstalling the package preserves its identity/consent table. If complete removal is required, remove that data separately after backing it up and confirming it is no longer needed.
 
 For a reliable rollback, restore files and database from the same backup. Installing an old ZIP does not migrate new links and consent back into legacy user params.
+
+OPTIONAL INSTALLABLE TEST COMPONENT
+
+Install com_googleauthtests-1.1.0.zip through System > Install > Extensions.
+As a Super User, open Components > Google Auth Tests and choose Run all.
+Use Copy report or Download JSON to share results. The component is separate
+from the main installer and may be uninstalled independently.
+It provides 12 read-only diagnostic groups for Google Auth 1.10.3 on Joomla
+4.4, 5 and 6. It does not create accounts, send emails or modify saved settings.
+It replaces the old component suites that depended on the previous internals.
+Live Google login, MFA, offline ACL and Community Builder writes still require
+staging tests. The isolated CLI suite is separate from this component.

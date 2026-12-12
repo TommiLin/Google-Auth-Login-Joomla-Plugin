@@ -74,6 +74,11 @@ def main():
             subprocess.run(php + ['-l', str(path)], check=True, capture_output=True)
         for path in (system / 'media/js').glob('*.js'):
             subprocess.run(['node', '--check', str(path)], check=True, capture_output=True)
+        for path in (ROOT / 'test-component').rglob('*.php'):
+            subprocess.run(php + ['-l', str(path)], check=True, capture_output=True)
+        subprocess.run(['node', '--check', str(ROOT / 'test-component/media/js/tests.js')],
+                       check=True, capture_output=True)
+        subprocess.run(php + [str(ROOT / 'tests/component-tests.php')], check=True)
         browser_logic = subprocess.run(['node', str(ROOT / 'tests/consent.test.js')],
                                        capture_output=True, text=True, encoding='utf-8')
         if browser_logic.returncode:
@@ -91,6 +96,8 @@ def main():
     args.outdir.mkdir(parents=True, exist_ok=True)
     install = args.outdir / f'Google-Auth-Login-Joomla-Package-{VERSION}.zip'
     archive(package, install)
+    component = args.outdir / 'com_googleauthtests-1.1.0.zip'
+    archive(ROOT / 'test-component', component)
     guide = args.outdir / f'Google-Auth-{VERSION}-INSTALL.txt'
     shutil.copyfile(ROOT / 'docs/INSTALL.txt', guide)
     source = args.outdir / f'Google-Auth-Login-{VERSION}-source-and-tests.zip'
@@ -101,11 +108,15 @@ def main():
         for name in ['tests.php', 'avatar-tests.php', 'test-results.txt']:
             output.write(staging / name, name)
         output.write(ROOT / 'tests/consent.test.js', 'consent.test.js')
+        output.write(ROOT / 'tests/component-tests.php', 'component-tests.php')
         output.write(ROOT / 'README.md', 'README.md')
         output.write(ROOT / 'LICENSE.txt', 'LICENSE.txt')
         output.write(ROOT / 'docs/INSTALL.txt', 'INSTALL.txt')
+        for path in sorted((ROOT / 'test-component').rglob('*')):
+            if path.is_file():
+                output.write(path, 'test-component/' + path.relative_to(ROOT / 'test-component').as_posix())
     checksum_lines = []
-    for path in [install, source, guide]:
+    for path in [install, source, guide, component]:
         if path.suffix == '.zip':
             with ZipFile(path) as result:
                 if result.testzip() is not None:

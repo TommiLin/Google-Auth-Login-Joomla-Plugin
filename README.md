@@ -83,3 +83,7 @@ Joomla/Google/cURL boundaries are mocked in the regression harness. A live Jooml
 ## License
 
 GNU General Public License v2 or later. See [LICENSE.txt](LICENSE.txt). Copyright (C) 2026 Tomilin Serhii.
+
+## Installable test component
+
+Install **com_googleauthtests-1.1.0.zip** separately through Joomla. Open **Components > Google Auth Tests** as a Super User and click **Run all**. This optional component provides 12 read-only diagnostic groups for the installed 1.10.3 package. See [instructions](test-component/README.txt). Live Google, MFA, offline ACL and Community Builder writes require separate staging tests.
