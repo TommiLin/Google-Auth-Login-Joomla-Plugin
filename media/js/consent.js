@@ -26,6 +26,12 @@
         .filter(el => !el.disabled && el.getClientRects().length);
     const form = overlay.querySelector('form');
     const cancel = overlay.querySelector('[name="cancel"]');
+    overlay.addEventListener('click', event => {
+        if (event.target === overlay) {
+            // Use the same token-checked server cancellation as the explicit Cancel button.
+            form.requestSubmit(cancel);
+        }
+    });
     overlay.querySelector('.googleauth-modal').focus();
     document.addEventListener('focusin', event => {
         if (!overlay.contains(event.target)) overlay.querySelector('.googleauth-modal').focus();

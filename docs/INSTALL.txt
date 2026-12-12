@@ -43,7 +43,7 @@ The site's consent dialog can appear over the real page or on a standalone page.
 
 The dialog keeps keyboard focus inside, blocks background interaction and prevents page scrolling while JavaScript is active. The card itself has no dotted focus outline; controls retain visible keyboard-focus indicators.
 
-Clicking the blurred background does not dismiss the dialog. This prevents an accidental click from cancelling sign-in. The close button, Cancel button and Escape perform an explicit server-side cancellation using the pending consent token. Hiding the dialog alone is never treated as acceptance.
+Clicking the blurred background cancels consent, clears the pending consent record on the server and returns to the originating page. Clicks inside the dialog do not dismiss it. The close button, Cancel button and Escape perform the same server-side cancellation using the pending consent token. Cancellation works with an unchecked agreement checkbox. Hiding the dialog alone is never treated as acceptance.
 
 Confirmation and cancellation forms work without JavaScript. Without JavaScript, the background is darkened without the additional blur or focus-management behavior. A standalone-page mode is available for templates that need it.
 
@@ -113,6 +113,10 @@ The source-and-tests ZIP includes the plugin sources, package sources and isolat
 If those extensions are enabled in php.ini, use:
 
   php avatar-tests.php
+
+Run the JavaScript consent interaction checks with Node.js:
+
+  node consent.test.js
 
 The repository also provides tools/build_release.py for creating the complete package and running checks. See README.md for the build command and optional PHP executable/extension-directory arguments.
 

@@ -10,7 +10,7 @@
         <downloads>
             <downloadurl type="full" format="zip">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/download/v1.10.3/Google-Auth-Login-Joomla-Package-1.10.3.zip</downloadurl>
         </downloads>
-        <sha256>dd9e72c7ba2699aa8d0cd918f1a80ac9ca3767ed64f784d0716f601a7bbac614</sha256>
+        <sha256>a13b15cc8173efeec1a424389b4c8d0cb62f62ddc84885f9c6742c07dc639c16</sha256>
         <targetplatform name="joomla" version="(4\.4|5\.[0-9]+|6\.[0-9]+).*" regexp="1" />
         <php_minimum>8.1</php_minimum>
         <maintainer>TommiLin</maintainer>

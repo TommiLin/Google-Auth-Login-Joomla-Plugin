@@ -74,13 +74,19 @@ def main():
             subprocess.run(php + ['-l', str(path)], check=True, capture_output=True)
         for path in (system / 'media/js').glob('*.js'):
             subprocess.run(['node', '--check', str(path)], check=True, capture_output=True)
+        browser_logic = subprocess.run(['node', str(ROOT / 'tests/consent.test.js')],
+                                       capture_output=True, text=True, encoding='utf-8')
+        if browser_logic.returncode:
+            sys.stderr.write(browser_logic.stdout + browser_logic.stderr)
+            raise SystemExit(browser_logic.returncode)
         result = subprocess.run(php + ['avatar-tests.php'], cwd=staging,
                                 capture_output=True, text=True, encoding='utf-8')
-        log = result.stdout + result.stderr
+        log = result.stdout + result.stderr + '\n' + browser_logic.stdout + browser_logic.stderr
         if result.returncode:
             sys.stderr.write(log)
             raise SystemExit(result.returncode)
-        print(log.splitlines()[-1])
+        print(result.stdout.splitlines()[-1])
+        print('6 JavaScript consent interaction checks passed.')
     (staging / 'test-results.txt').write_text(log, encoding='utf-8')
     args.outdir.mkdir(parents=True, exist_ok=True)
     install = args.outdir / f'Google-Auth-Login-Joomla-Package-{VERSION}.zip'
@@ -94,6 +100,7 @@ def main():
                 output.write(path, path.relative_to(staging).as_posix())
         for name in ['tests.php', 'avatar-tests.php', 'test-results.txt']:
             output.write(staging / name, name)
+        output.write(ROOT / 'tests/consent.test.js', 'consent.test.js')
         output.write(ROOT / 'README.md', 'README.md')
         output.write(ROOT / 'LICENSE.txt', 'LICENSE.txt')
         output.write(ROOT / 'docs/INSTALL.txt', 'INSTALL.txt')

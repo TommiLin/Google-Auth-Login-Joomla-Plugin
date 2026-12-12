@@ -41,7 +41,7 @@ Enter the Client ID and Client Secret in the main plugin's settings. The callbac
 - A fresh single-use OAuth `state` and PKCE verifier are created **when the button is clicked**, so an idle page does not expire a future login attempt. Up to ten concurrent attempts have separate return URLs.
 - Configurable OAuth and consent lifetimes: **1–120 minutes**, default **10 / 15**. These do not extend the Joomla session or Google's authorization code lifetime.
 - The site's consent can appear over the real page with a **0–24 px background blur**, or on a separate page. Google permission prompts are configured independently.
-- Clicking the blurred background leaves consent open to prevent accidental cancellation; use Cancel, the close button or Escape to cancel.
+- Clicking the blurred background cancels consent and returns to the originating page. Clicks inside the dialog do not dismiss it. Cancel, the close button and Escape use the same token-checked server cancellation.
 - In 1.10.3, actual background elements use `filter: blur()` instead of live `backdrop-filter` sampling. The modal stays sharp; the card's dotted focus outline is suppressed while keyboard focus remains visible on controls.
 - Policy/terms version changes require renewed consent. A document change while a form is open requires another confirmation.
 - Detailed welcome for the first **three** completed Google sign-ins by default, a configurable limit, or every sign-in; later sign-ins receive a short confirmation. MFA must finish before a welcome is counted.
@@ -76,7 +76,7 @@ python tools/build_release.py --test
 
 Requirements for verification: Python 3, PHP with `pdo_sqlite` and `curl`, and Node.js. If those PHP extensions are not configured in php.ini, provide `--php-extension-dir /path/to/php/extensions`; use `--php /path/to/php` for a specific executable. Build-only invocation: `python tools/build_release.py`. Artifacts are written under `.build/dist/`.
 
-**Validation for 1.10.3:** 160 isolated checks, PHP/JavaScript syntax checks, XML/INI and archive validation. A browser fixture verified background blur, a sharp modal, keyboard focus and zero-blur mode. The Chrome tab-hover artifact was not reproduced on the user's hardware in this environment.
+**Validation for 1.10.3:** 160 isolated PHP checks and 6 JavaScript consent interaction checks, PHP/JavaScript syntax checks, XML/INI and archive validation. A browser fixture verified background blur, a sharp modal, keyboard focus and zero-blur mode. The Chrome tab-hover artifact was not reproduced on the user's hardware in this environment.
 
 Joomla/Google/cURL boundaries are mocked in the regression harness. A live Joomla 4.4/5/6 installation, actual Google OAuth/MFA, production MySQL/PostgreSQL migration, template and CB compatibility still need staging validation. The release does not claim a completed end-to-end certification on all three Joomla versions.
 

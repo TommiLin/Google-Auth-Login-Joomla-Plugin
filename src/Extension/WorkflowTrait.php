@@ -122,7 +122,7 @@ trait WorkflowTrait
 
     private function assetUrl(string $file): string
     {
-        return htmlspecialchars(rtrim(Uri::root(true), '/') . '/media/plg_system_googleauth/' . $file . '?v=1.10.3', ENT_QUOTES, 'UTF-8');
+        return htmlspecialchars(rtrim(Uri::root(true), '/') . '/media/plg_system_googleauth/' . $file . '?v=1.10.3-backdrop-click', ENT_QUOTES, 'UTF-8');
     }
 
     private function startOauth(bool $link): void
