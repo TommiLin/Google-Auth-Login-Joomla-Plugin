@@ -8,6 +8,14 @@ Google OAuth 2.0 / OpenID Connect sign-in and registration for Joomla **4.4, 5.x
 
 ![Login form with the Google button](images/login-form-standard.png)
 
+## At a glance
+
+Google Auth adds Google sign-in to Joomla and supported Community Builder, JReviews and template login forms. It can register new Joomla users, synchronize Community Builder profiles, request your site's privacy and terms consent, and redirect users after sign-in.
+
+![Button styles: color schemes, types and shapes](images/button-styles.png)
+
+The package contains two cooperating plugins. The system plugin handles the button, OAuth flow, consent and profile integration. The authentication bridge passes the verified identity to Joomla's normal login pipeline, where Joomla applies authorization and MFA. Both plugins must remain enabled.
+
 ## Install or upgrade
 
 Install **Google-Auth-Login-Joomla-Package-1.10.3.zip** through **System → Install → Extensions**. Keep the existing plugin installed; back up the site and database first and test the upgrade on a staging site.
@@ -34,6 +42,53 @@ https://your-site.com/index.php?option=com_ajax&plugin=googleauth&group=system&f
 ```
 
 Enter the Client ID and Client Secret in the main plugin's settings. The callback address has not changed from 1.10.2.
+
+![Google Cloud OAuth client setup](images/google-cloud-oauth-client.png)
+
+## Configure the plugin
+
+### Button appearance
+
+Choose Light, Dark or Neutral; a standard button with text or an icon; rectangular or pill corners; and icon alignment and height. **Match submit style** reuses the login form's button classes.
+
+![Button appearance settings](images/admin-button-appearance.png)
+
+### After sign-in
+
+Choose the current page, profile, home page or a custom same-site URL separately for sign-in and registration. Community Builder's profile is used when CB is active; otherwise the Joomla profile is used.
+
+![After sign-in settings](images/admin-after-signin.png)
+
+### Site consent
+
+Set privacy and user agreement links and version labels. Choose a blurred modal or a standalone page and adjust blur from 0 to 24 px. Changing a document version asks users to consent again. Google's permission prompt is configured separately.
+
+![Consent document settings](images/admin-consent-documents.png)
+![Google permission screen](images/google-consent-screen.png)
+![Consent screen for a new user](images/consent-screen-new-user.png)
+![Consent renewal after document changes](images/consent-screen-renewal.png)
+
+### Welcome messages and timeouts
+
+The detailed welcome is shown for the first three completed Google sign-ins by default. You can change the limit or show it on every sign-in; later sign-ins receive a short confirmation. Editable welcome text is shown for the configured frontend language, with other translations preserved.
+
+OAuth state and pending consent each have a configurable lifetime from 1 to 120 minutes. The timer starts when the user clicks the Google button. Joomla's session timeout and Google's authorization-code lifetime apply independently.
+
+### Administrator notifications
+
+Optionally notify selected administrators when Google creates an account. Each recipient gets a separate Joomla message; mail problems do not block registration.
+
+![Administrator notification settings](images/admin-notifications.png)
+
+## Account linking
+
+A verified Google email that matches an existing Joomla account is not enough to sign in automatically. The user must authenticate to that account, then choose **Link Google account** on their Joomla or Community Builder profile. This prevents email matching alone from attaching a Google identity.
+
+If the link control is missing on a profile page, linking cannot currently be completed there. Check that both plugins are enabled and that any required MFA is complete. The sign-in error should not promise a control that is unavailable.
+
+## Community Builder
+
+When Community Builder is installed, a missing CB profile is created approved and confirmed. Existing profile data and approval states are kept. The Google avatar is imported only if the existing avatar is empty.
 
 ## Features and behavior
 
@@ -79,6 +134,20 @@ Requirements for verification: Python 3, PHP with `pdo_sqlite` and `curl`, and N
 **Validation for 1.10.3:** 160 isolated PHP checks and 6 JavaScript consent interaction checks, PHP/JavaScript syntax checks, XML/INI and archive validation. A browser fixture verified background blur, a sharp modal, keyboard focus and zero-blur mode. The Chrome tab-hover artifact was not reproduced on the user's hardware in this environment.
 
 Joomla/Google/cURL boundaries are mocked in the regression harness. A live Joomla 4.4/5/6 installation, actual Google OAuth/MFA, production MySQL/PostgreSQL migration, template and CB compatibility still need staging validation. The release does not claim a completed end-to-end certification on all three Joomla versions.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Google button is missing | Enable the system plugin, configure its Client ID, clear Joomla/template/CDN caches, and check that the page contains a supported login form. |
+| Google reports `redirect_uri_mismatch` | The authorized redirect URI in Google Cloud must exactly match the URL above, including HTTPS and query string. |
+| “Google did not complete sign-in” | Reload and try again. Check the server log for callback or OAuth errors; state and consent attempts expire according to their settings. |
+| Existing email is rejected | Sign in with the account's normal method and use the Google linking control in its profile. If the control is absent, linking is unavailable on that page. |
+| Consent appears again | Check whether a privacy or terms version changed. A version change intentionally requires renewed consent. |
+| Avatar is not imported | Google photos fill only an empty CB avatar. Existing photos are preserved; cURL is required for downloads. |
+| Administrator message is missing | Check notification settings, recipient IDs and Joomla's mail configuration. |
+
+![Basic plugin settings](images/admin-basic-settings.png)
 
 ## License
 
