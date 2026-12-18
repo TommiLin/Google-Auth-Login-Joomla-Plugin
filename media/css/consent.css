@@ -11,6 +11,10 @@
 .googleauth-close{position:absolute;top:10px;right:12px;border:0;background:transparent;color:#475569;font:28px/1 Arial,sans-serif;padding:8px;cursor:pointer}
 .googleauth-cancel{display:block;margin:12px auto 0;background:transparent;border:0;padding:8px;color:#334155;text-decoration:underline;font:inherit;cursor:pointer}
 .googleauth-modal :focus-visible{outline:3px solid #2563eb;outline-offset:3px}
+a.googleauth-submit{display:block;text-align:center;text-decoration:none}
+a.googleauth-cancel{text-align:center}
+a.googleauth-close{text-decoration:none}
+.googleauth-modal .googleauth-link-hint{font-size:14px}
 .googleauth-error{padding:12px;border-radius:8px;background:#fff1f2;color:#9f1239!important}
 .googleauth-locked{overflow:hidden!important}
 @media(max-width:480px){.googleauth-overlay{padding:12px}.googleauth-modal{padding:32px 20px 18px;max-height:calc(100dvh - 24px)}}

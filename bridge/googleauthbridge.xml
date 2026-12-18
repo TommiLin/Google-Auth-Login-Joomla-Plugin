@@ -2,7 +2,7 @@
 <extension type="plugin" group="authentication" method="upgrade">
     <name>Authentication - Google Auth Bridge</name>
     <element>googleauthbridge</element>
-    <version>1.10.3</version>
+    <version>1.11.0</version>
     <creationDate>December 2026</creationDate>
     <author>Tomilin Serhii</author>
     <license>GNU General Public License v2 or later</license>

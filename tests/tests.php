@@ -194,6 +194,7 @@ namespace {
         public function loadAssoc(){$this->execute();return $this->stmt->fetch(\PDO::FETCH_ASSOC)?:null;}
         public function loadAssocList(){$this->execute();return $this->stmt->fetchAll(\PDO::FETCH_ASSOC);}
         public function loadResult(){$this->execute();return $this->stmt->fetchColumn();}
+        public function loadColumn(){$this->execute();return $this->stmt->fetchAll(\PDO::FETCH_COLUMN);}
         public function loadObject(){$a=$this->loadAssoc();return $a?(object)$a:null;}
         public function getAffectedRows(){return $this->stmt->rowCount();}
         public function transactionStart(){$this->pdo->beginTransaction();}
@@ -261,6 +262,7 @@ namespace {
             return !$this->veto;
         }
     }
+    require __DIR__.'/release/system/src/Service/IdentityConflictException.php';
     require __DIR__.'/release/system/src/Service/IdentityRepository.php';
     require __DIR__.'/release/system/src/Service/WelcomeMessages.php';
     require __DIR__.'/release/system/src/Service/PluginMessages.php';
@@ -348,7 +350,8 @@ namespace {
     try{$repo->link(2,'10001',null);check(false,'duplicate sub');}catch(\RuntimeException $e){check(true,'Google identity cannot attach to another user');}
     try{$repo->link(1,'different',null);check(false,'duplicate user');}catch(\RuntimeException $e){check(true,'user cannot silently replace Google identity');}
     $other=new \Joomla\CMS\User\User;$other->username='existing';$other->email='existing@example.test';$other->save();
-    check(callPrivate($plugin,'resolveGoogleAccount','existing@example.test','Other','new-sub')===null,'matching email never automatically links');
+    $resolved=callPrivate($plugin,'resolveGoogleAccount','existing@example.test','new-sub');
+    check($resolved['type']==='link_required'&&(int)$resolved['user']->id===(int)$other->id,'matching email requires sign-in and explicit linking by default');
 
     // Consent failures do not register or authenticate anyone.
     [$plugin,$app,$db]=fixture();

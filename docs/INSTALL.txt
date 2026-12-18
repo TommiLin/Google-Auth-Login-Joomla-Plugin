@@ -1,9 +1,9 @@
 GOOGLE AUTH BY TOMMILIN
-Version 1.10.3
+Version 1.11.0
 
 INSTALLATION AND UPGRADE
 
-Install Google-Auth-Login-Joomla-Package-1.10.3.zip using Joomla's extension installer. Upgrade over the existing installation without uninstalling the main plugin. Back up the site files and database first and validate the upgrade on a staging site. Clear Joomla, template, CDN and browser caches afterwards.
+Install Google-Auth-Login-Joomla-Package-1.11.0.zip using Joomla's extension installer. Upgrade over the existing installation without uninstalling the main plugin. Back up the site files and database first and validate the upgrade on a staging site. Clear Joomla, template, CDN and browser caches afterwards.
 
 The single installer contains two plugins:
   - Authentication - Google Auth by TommiLin: group system, element googleauth.
@@ -13,7 +13,7 @@ The system plugin owns the Google buttons, OAuth callbacks, consent dialog, welc
 
 The installer enables the bridge and preserves the main plugin's enabled state. Enable the main plugin manually on a new installation. Existing OAuth settings, identity links, consent records and welcome counters are preserved or migrated.
 
-The migration from 1.10.2 is a manual installation of the complete package. The legacy updates.xml feed remains a single-plugin feed and does not offer a cross-type automatic upgrade. Once the package is installed, future package versions use package-updates.xml.
+Upgrades from 1.10.2 and 1.10.3 are offered automatically by Joomla's extension updater: the legacy single-plugin updates.xml feed advertises this 1.11.0 package for existing system plugin installations, and Joomla installs the complete package (system plugin and authentication bridge) in one update. Future package versions use package-updates.xml. Installing the complete package manually is also supported. Back up files and the database first and validate the update on staging.
 
 REQUIREMENTS
 
@@ -80,7 +80,27 @@ Existing pending/moderated profiles are not automatically activated; only new pr
 
 EXISTING ACCOUNTS AND IDENTITY STORAGE
 
-Matching email alone does not authorize access to an existing Joomla account. A user without a saved Google link must sign in normally, complete MFA if required, open their own Joomla/CB profile, and choose Link Google account.
+By default (auto_link_mode = Deny to everyone), matching email alone does not authorize access to an existing Joomla account. When Google sign-in returns a verified email that belongs to exactly one local account without a Google link, the plugin returns to the originating page and shows a warning dialog in the same blurred-overlay style as the consent dialog (using the consent_blur setting), explaining that the account exists and offering a sign-in button. The page behind the dialog is blurred and made inert by JavaScript; without JavaScript the dialog still renders as a fixed overlay. Backdrop click, the close button and Escape leave the dialog via the cancel link, which clears the pending link request and returns to the clean source page. After the user signs in normally (with MFA if required), they return to their profile and the pending link is continued automatically by a CSRF-protected POST form. The pending request expires with the OAuth attempt lifetime setting and is cleared as soon as linking starts or the account is linked.
+
+AUTO-LINK BY VERIFIED EMAIL
+
+The "Existing accounts and Google linking" fieldset contains one optional setting, "Auto-link Google to existing accounts by email" (auto_link_mode), with three values:
+
+  - Deny to everyone (default): auto-link by matching email is forbidden for all accounts; the user must sign in normally with a password (the sign-in-to-link warning above is shown, and Google can then be linked from the profile). This is the safe default and the only behavior for installations upgraded from earlier versions until an administrator changes it.
+  - Deny to administrators: auto-link is forbidden for Joomla administrator accounts (accounts with permission to sign in to the Joomla administrator area, core.login.admin, checked on the user's actual Joomla group permissions), but allowed for all other existing accounts whose verified email matches. Administrators still sign in with their password and get the sign-in-to-link warning.
+  - Allow to everyone: auto-link is allowed for every existing account whose verified Google email matches exactly.
+
+Auto-link applies only when all of these conditions hold: Google reports the email as verified, exactly one Joomla user has that email, that user has no Google identity row yet, the account passes the normal site/offline access checks, the authentication bridge plugin is enabled, and the chosen mode allows this account. If the linked user still needs to accept the current site consent (or the terms/privacy version changed), the Google identity is not written immediately: the normal consent dialog is shown first, the identity is linked only after consent is accepted, and then the user is signed in with a notice explaining that the account was linked automatically. If linking fails because the Google account or the local account was linked concurrently, the corresponding conflict message is shown and nothing is overwritten. Accounts already linked to a different Google account and emails shared by several local accounts still produce their own conflict messages and are never auto-linked. Sign-in still goes through Joomla's standard login pipeline, so user login events, session rotation and MFA remain active.
+
+Choosing "Allow to everyone" treats a verified Google email as proof of ownership of the local account, so it removes the password step for matching accounts. Enable it only when local account emails are trustworthy (for example, email verification is required at registration). If the authentication bridge is disabled, auto-link is skipped with a log warning and the sign-in-to-link warning is shown instead.
+
+Different situations produce separate messages and log entries: an unlinked local account gets either auto-linked under the configured policy or the sign-in-to-link page; an account already linked to another Google account is told to sign in and change the link in the profile; several local accounts sharing the email are rejected safely; and linking a Google account that is already linked to another user account is refused with its own message. The misleading "Email already linked to a different Google account" log entry is no longer written for unlinked accounts.
+
+PROFILE ACCOUNT PANEL AND UNLINK/RELINK
+
+A Google account panel is embedded in the user's own Joomla profile (view=profile, layout=edit and task=profile.edit) inside .com-users-profile or .com-users-profile__edit, and in the Community Builder profile and profile editor inside .cbProfile or .cbEditProfile. Other pages and other users' profiles are never modified; a fallback before </body> is used only if the expected container is absent. Styles and the small auto-start script are loaded from media/plg_system_googleauth.
+
+Linked users can open "Change or unlink Google" and confirm their identity either with their current account password (UserHelper::verifyPassword) or with the linked Google account (OAuth re-authentication). Unlinking through Google also requires an explicit acknowledgement checkbox. Replacing the linked Google account never removes the old link before the new Google authorization succeeds; the identity row is updated only after the new Google account is confirmed and, if required, consent is accepted, preserving the consent record and welcome counter. Selecting the same Google account again changes nothing and shows a notice.
 
 Legacy Google links and consent records are migrated from user params into #__googleauth_identities. Unique constraints prevent ambiguous ownership. Reinstallation preserves links, current consent and counters. Conflicting legacy links stop migration and disable the system plugin; resolve the conflict manually and reinstall.
 
@@ -104,21 +124,29 @@ Logs are written to googleauth.log.php in Joomla's configured logging directory.
 
 The Chrome tab-hover blur artifact was not reproduced on the user's exact Chrome/GPU combination in the test environment. After upgrading, clear caches and recheck both tab hovering and fixed-position background elements on the actual template.
 
+ABOUT THIS RELEASE
+
+Google Auth 1.11.0 is built over the 1.10.3 package and adds the explicit email-match sign-in flow, configurable auto-link by verified email (auto_link_mode: Deny to everyone, Deny to administrators, Allow to everyone), separate account conflict messages, the embedded profile account panel with password/Google-confirmed unlink and relink, and the blurred consent-style sign-in-to-link warning overlay. Optional item 7 (an administrator/CLI Google account matching tool) is intentionally not included.
+
+Validation for 1.11.0 includes 311 isolated PHP checks and 14 JavaScript interaction checks (6 consent and 8 linking/account-panel checks), PHP/JavaScript syntax checks, XML/INI validation, archive validation and the installable component diagnostics tests. A live Google OAuth/MFA login, production MySQL/PostgreSQL migration, caching/CDN behavior, template compatibility and Community Builder writes still need verification on a staging site. New messages are translated in English, Russian and Ukrainian.
+
 BUILD AND TEST
 
-The source-and-tests ZIP includes the plugin sources, package sources and isolated PHP checks. From its extracted root:
+The source-and-tests ZIP includes the plugin sources, package sources, isolated PHP checks and JavaScript interaction checks. From its extracted root run the PHP suites:
 
   php -d extension=pdo_sqlite -d extension=curl avatar-tests.php
+  php -d extension=pdo_sqlite -d extension=curl account-tests.php
+  php -d extension=pdo_sqlite -d extension=curl auto-link-tests.php
+  php -d extension=pdo_sqlite -d extension=curl link-required-tests.php
+  php -d extension=pdo_sqlite -d extension=curl panel-render-tests.php
+  php -d extension=pdo_sqlite -d extension=curl panel-tests.php
 
-If those extensions are enabled in php.ini, use:
-
-  php avatar-tests.php
-
-Run the JavaScript consent interaction checks with Node.js:
+If those extensions are enabled in php.ini, omit the -d options. Run the JavaScript interaction checks with Node.js:
 
   node consent.test.js
+  node linking.test.js
 
-The repository also provides tools/build_release.py for creating the complete package and running checks. See README.md for the build command and optional PHP executable/extension-directory arguments.
+The repository also provides tools/build_release.py for creating the complete package, the installable test component, the source-and-tests archive and the Joomla update feeds (pass --write-feeds for a stable release to update updates.xml and package-updates.xml in the repository root). See README.md for the build command and optional PHP/node executable arguments.
 
 The checks use SQLite and mocked Joomla/Google/cURL boundaries. They do not contact the production site or use a real Client Secret. PHP/JavaScript syntax, manifests, translations, archive structure and digests are also checked during release preparation.
 
@@ -132,12 +160,14 @@ For a reliable rollback, restore files and database from the same backup. Instal
 
 OPTIONAL INSTALLABLE TEST COMPONENT
 
-Install com_googleauthtests-1.1.0.zip through System > Install > Extensions.
+Install com_googleauthtests-1.2.0.zip through System > Install > Extensions.
 As a Super User, open Components > Google Auth Tests and choose Run all.
 Use Copy report or Download JSON to share results. The component is separate
 from the main installer and may be uninstalled independently.
-It provides 12 read-only diagnostic groups for Google Auth 1.10.3 on Joomla
-4.4, 5 and 6. It does not create accounts, send emails or modify saved settings.
-It replaces the old component suites that depended on the previous internals.
-Live Google login, MFA, offline ACL and Community Builder writes still require
-staging tests. The isolated CLI suite is separate from this component.
+It provides 13 read-only diagnostic groups for Google Auth 1.11.0 on Joomla
+4.4, 5 and 6, including account linking assets, the warning overlay and the
+profile account panel checks. It does not create accounts, send emails or
+modify saved settings. Version 1.2.0 updates the 1.1.0 diagnostics for the
+1.11.0 package. Live Google login, MFA, offline ACL and Community Builder
+writes still require staging tests. The isolated CLI suite is separate from
+this component.

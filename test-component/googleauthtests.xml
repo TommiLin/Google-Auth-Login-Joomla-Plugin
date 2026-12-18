@@ -5,7 +5,7 @@
     <author>Tomilin Serhii</author>
     <copyright>(C) 2026 Tomilin Serhii</copyright>
     <license>GNU General Public License version 2 or later</license>
-    <version>1.1.0</version>
+    <version>1.2.0</version>
     <description>COM_GOOGLEAUTHTESTS_XML_DESCRIPTION</description>
     <namespace path="src">TommiLin\Component\GoogleAuthTests</namespace>
 

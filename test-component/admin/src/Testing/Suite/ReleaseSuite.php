@@ -9,11 +9,11 @@ use Joomla\Registry\Registry;
 use TommiLin\Component\GoogleAuthTests\Administrator\Testing\Harness;
 use TommiLin\Component\GoogleAuthTests\Administrator\Testing\TestContext;
 
-/** Installation diagnostics for the two-plugin Google Auth 1.10.3 package. */
+/** Installation diagnostics for the two-plugin Google Auth 1.11.0 package. */
 final class ReleaseSuite
 {
     public const GROUP_ID = 'release';
-    public const GROUP_TITLE = 'Google Auth 1.10.3';
+    public const GROUP_TITLE = 'Google Auth 1.11.0';
 
     public static function tests(): array
     {
@@ -23,12 +23,13 @@ final class ReleaseSuite
             'bridge' => 'Authentication bridge version and enabled state',
             'boot' => 'Both plugins boot through Joomla',
             'schema' => 'Identity storage schema',
-            'settings' => 'Consent, timeout and welcome defaults',
-            'configured' => 'Saved timeouts and Google credentials',
+            'settings' => 'Linking, consent, timeout and welcome defaults',
+            'configured' => 'Saved linking policy, timeouts and Google credentials',
             'languages' => 'English, Russian and Ukrainian catalogues',
             'welcome' => 'Welcome language selection and custom text',
             'timeouts' => 'Timeout conversion and bounds',
             'consent' => 'Consent cancellation form and blur assets',
+            'linking' => 'Account linking, warning overlay and profile panel assets',
             'site' => 'Site URL and offline access context',
         ];
         $result = [];
@@ -60,11 +61,11 @@ final class ReleaseSuite
             $t->fail('Install the Google Auth package first.');
             return;
         }
-        $t->same('1.10.3', (string) $xml->version, 'Installed system plugin version');
+        $t->same('1.11.0', (string) $xml->version, 'Installed system plugin version');
         $t->same(1, (int) $row->enabled, 'System plugin enabled');
         $cache = json_decode((string) $row->manifest_cache, true) ?: [];
         $t->same((string) $xml->version, (string) ($cache['version'] ?? ''), 'Database manifest version');
-        foreach (['services/provider.php', 'src/Service/IdentityRepository.php', 'src/Field/WelcometextField.php'] as $file) {
+        foreach (['services/provider.php', 'src/Service/IdentityRepository.php', 'src/Service/IdentityConflictException.php', 'src/Field/WelcometextField.php', 'tmpl/link_required.php'] as $file) {
             $t->ok(is_readable(Harness::pluginDir() . '/' . $file), 'Installed file: ' . $file);
         }
     }
@@ -80,7 +81,7 @@ final class ReleaseSuite
         $t->ok($row !== null && (int) $row->enabled === 1, 'Authentication bridge installed and enabled');
         if ($row) {
             $cache = json_decode((string) $row->manifest_cache, true) ?: [];
-            $t->same('1.10.3', (string) ($cache['version'] ?? ''), 'Bridge version');
+            $t->same('1.11.0', (string) ($cache['version'] ?? ''), 'Bridge version');
         }
         $t->ok(is_readable(JPATH_PLUGINS . '/authentication/googleauthbridge/services/provider.php'), 'Bridge service provider');
     }
@@ -91,7 +92,9 @@ final class ReleaseSuite
         $t->same(Harness::PLUGIN_CLASS, get_class($plugin), 'Main plugin class');
         $bridge = Factory::getApplication()->bootPlugin('googleauthbridge', 'authentication');
         $t->ok(method_exists($bridge, 'onUserAuthenticate'), 'Bridge authentication handler loads');
-        foreach (['storeOauthState', 'consumeOauthState', 'handleConsent', 'loginUser', 'ttl'] as $method) {
+        foreach (['storeOauthState', 'consumeOauthState', 'handleConsent', 'loginUser', 'ttl',
+            'handleAccountAction', 'finishAccountLink', 'finishAccountConfirmation', 'autoLinkExistingAccount',
+            'injectLinkPanel', 'injectLinkRequiredNotice', 'cancelPendingLink'] as $method) {
             $t->ok(method_exists($plugin, $method), 'Workflow method: ' . $method);
         }
     }
@@ -112,9 +115,18 @@ final class ReleaseSuite
         foreach ($xml->xpath('//field') ?: [] as $field) {
             $fields[(string) $field['name']] = $field;
         }
-        foreach (['consent_display' => 'modal', 'consent_blur' => '8', 'oauth_state_ttl' => '10',
+        foreach (['auto_link_mode' => 'off', 'consent_display' => 'modal', 'consent_blur' => '8', 'oauth_state_ttl' => '10',
             'consent_ttl' => '15', 'welcome_limit' => '3', 'welcome_mode' => 'limited'] as $name => $default) {
             $t->same($default, isset($fields[$name]) ? (string) $fields[$name]['default'] : null, 'Default: ' . $name);
+        }
+        if (isset($fields['auto_link_mode'])) {
+            $modes = [];
+            foreach ($fields['auto_link_mode']->option as $option) {
+                $modes[] = (string) $option['value'];
+            }
+            $t->same(['off', 'no_admins', 'all'], $modes, 'Auto-link policy options');
+        } else {
+            $t->fail('Auto-link policy field auto_link_mode is missing.');
         }
         foreach (['en', 'ru', 'uk'] as $language) {
             foreach (['detailed', 'short'] as $kind) {
@@ -134,8 +146,9 @@ final class ReleaseSuite
             $t->ok($value >= 1 && $value <= 120, $name . ' is within 1–120 minutes');
         }
         $blur = (int) $params->get('consent_blur', 8);
-        $t->ok($blur >= 0 && $blur <= 24, 'Blur is within 0–24 pixels');
+        $t->ok($blur >= 0 && $blur <= 24, 'Blur is within 0-24 pixels');
         $t->ok(in_array($params->get('welcome_mode', 'limited'), ['limited', 'always'], true), 'Known welcome mode');
+        $t->ok(in_array($params->get('auto_link_mode', 'off'), ['off', 'no_admins', 'all'], true), 'Known auto-link policy');
         foreach (['client_id', 'client_secret'] as $name) {
             if (trim((string) $params->get($name, '')) === '') {
                 $t->warn($name . ' is not configured.');
@@ -153,7 +166,9 @@ final class ReleaseSuite
             $catalogue = is_readable($file) ? parse_ini_file($file, false, INI_SCANNER_RAW) : false;
             if (!$catalogue) { $t->fail('Missing or invalid catalogue: ' . $tag); continue; }
             $catalogues[$tag] = $catalogue;
-            foreach (['PLG_SYSTEM_GOOGLEAUTH_CANCEL', 'PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS', 'PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS_SHORT'] as $key) {
+            foreach (['PLG_SYSTEM_GOOGLEAUTH_CANCEL', 'PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS', 'PLG_SYSTEM_GOOGLEAUTH_MSG_SUCCESS_SHORT',
+                'PLG_SYSTEM_GOOGLEAUTH_AUTO_LINK_MODE_LABEL', 'PLG_SYSTEM_GOOGLEAUTH_LINK_REQUIRED_TITLE',
+                'PLG_SYSTEM_GOOGLEAUTH_PANEL_TITLE', 'PLG_SYSTEM_GOOGLEAUTH_UNLINK_BUTTON'] as $key) {
                 $t->ok(!empty($catalogue[$key]), $tag . ': ' . $key);
             }
         }
@@ -201,6 +216,21 @@ final class ReleaseSuite
         $t->ok(str_contains($script, "'Escape'"), 'Escape cancellation handler present');
         $t->ok((bool) preg_match('/filter\s*:\s*blur\(/', $css), 'Background blur stylesheet installed');
         $t->info('These are installed-asset checks. Verify pointer interaction and tab-hover rendering on the real frontend.');
+    }
+
+    public function linking(TestContext $t): void
+    {
+        $template = (string) @file_get_contents(Harness::pluginDir() . '/tmpl/link_required.php');
+        $script = (string) @file_get_contents(JPATH_ROOT . '/media/plg_system_googleauth/js/link_required.js');
+        $accountJs = (string) @file_get_contents(JPATH_ROOT . '/media/plg_system_googleauth/js/account.js');
+        $accountCss = (string) @file_get_contents(JPATH_ROOT . '/media/plg_system_googleauth/css/account.css');
+        $t->ok(str_contains($template, 'id="googleauth-link-overlay"'), 'Sign-in-to-link warning overlay template installed');
+        $t->ok(str_contains($template, 'role="alertdialog"') && str_contains($template, 'aria-modal="true"'), 'Warning overlay is a modal alert dialog');
+        $t->ok(str_contains($template, 'class="googleauth-cancel"') && str_contains($template, 'js/link_required.js'), 'Warning cancellation link and script reference present');
+        $t->ok(str_contains($script, 'element.inert = true') && str_contains($script, "'Escape'"), 'Warning overlay blurs and traps background interaction');
+        $t->ok(str_contains($accountJs, 'data-googleauth-autostart="1"') && str_contains($accountJs, 'requestSubmit'), 'Pending link continuation autostart script installed');
+        $t->ok(str_contains($accountCss, '.googleauth-account-panel'), 'Profile account panel stylesheet installed');
+        $t->info('Static asset checks only. Verify real Google re-authentication, password confirmation and profile placement on staging.');
     }
 
     public function site(TestContext $t): void

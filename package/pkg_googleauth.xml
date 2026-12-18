@@ -2,11 +2,11 @@
 <extension type="package" method="upgrade">
     <name>Google Auth by TommiLin</name>
     <packagename>googleauth</packagename>
-    <version>1.10.3</version>
+    <version>1.11.0</version>
     <creationDate>December 2026</creationDate>
     <author>Tomilin Serhii</author>
     <license>GNU General Public License v2 or later</license>
-    <description>Google Auth Login 1.10.3: fresh OAuth attempts, modal consent, configurable expiry, welcome limits and standard Joomla authentication.</description>
+    <description>Google Auth Login 1.11.0: explicit email-match sign-in flow, configurable auto-link by verified email (deny to everyone, deny to administrators, allow to everyone), separate account conflict messages, embedded profile account panel, password/Google-confirmed unlink and relink, and a blurred consent-style warning overlay.</description>
     <scriptfile>script.php</scriptfile>
     <blockChildUninstall>true</blockChildUninstall>
     <files folder="packages">

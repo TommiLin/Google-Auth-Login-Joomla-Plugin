@@ -2,7 +2,7 @@
 <extension type="plugin" group="system" method="upgrade">
     <name>PLG_SYSTEM_GOOGLEAUTH</name>
     <element>googleauth</element>
-    <version>1.10.3</version>
+    <version>1.11.0</version>
     <creationDate>December 2026</creationDate>
     <author>Tomilin Serhii</author>
     <copyright>Copyright (C) 2026 Tomilin Serhii. All rights reserved.</copyright>
@@ -31,6 +31,13 @@
             <fieldset name="basic" label="PLG_SYSTEM_GOOGLEAUTH_FIELDSET_BASIC">
                 <field name="client_id" type="text" label="PLG_SYSTEM_GOOGLEAUTH_FIELD_CLIENT_ID_LABEL" />
                 <field name="client_secret" type="password" label="PLG_SYSTEM_GOOGLEAUTH_FIELD_CLIENT_SECRET_LABEL" />
+            </fieldset>
+            <fieldset name="linking" label="PLG_SYSTEM_GOOGLEAUTH_FIELDSET_LINKING">
+                <field name="auto_link_mode" type="list" label="PLG_SYSTEM_GOOGLEAUTH_AUTO_LINK_MODE_LABEL" description="PLG_SYSTEM_GOOGLEAUTH_AUTO_LINK_MODE_DESC" default="off">
+                    <option value="off">PLG_SYSTEM_GOOGLEAUTH_AUTO_LINK_MODE_OFF</option>
+                    <option value="no_admins">PLG_SYSTEM_GOOGLEAUTH_AUTO_LINK_MODE_NO_ADMINS</option>
+                    <option value="all">PLG_SYSTEM_GOOGLEAUTH_AUTO_LINK_MODE_ALL</option>
+                </field>
             </fieldset>
             <fieldset name="appearance" label="PLG_SYSTEM_GOOGLEAUTH_FIELDSET_APPEARANCE">
                 <field name="button_theme" type="list" label="PLG_SYSTEM_GOOGLEAUTH_BUTTON_THEME_LABEL" description="PLG_SYSTEM_GOOGLEAUTH_BUTTON_THEME_DESC" default="light">

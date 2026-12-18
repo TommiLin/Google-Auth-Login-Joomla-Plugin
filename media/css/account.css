@@ -1,0 +1,347 @@
+.googleauth-account-panel,
+.googleauth-account-panel *,
+.googleauth-standalone,
+.googleauth-standalone * {
+    box-sizing: border-box;
+}
+
+.googleauth-account-panel {
+    max-width: 100%;
+    margin: 24px 0;
+    padding: 22px 24px;
+    clear: both;
+    border: 1px solid #d9dee8;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, .06);
+    color: #1f2937;
+    font: 15px/1.55 Arial, sans-serif;
+    text-align: start;
+}
+
+.googleauth-account-panel form {
+    margin: 0;
+}
+
+.googleauth-account-panel__header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 10px;
+}
+
+.googleauth-account-panel__logo {
+    display: block;
+    flex: none;
+    width: 22px;
+    height: 22px;
+}
+
+.googleauth-account-panel__title {
+    margin: 0;
+    padding: 0;
+    color: #111827;
+    font: 700 18px/1.3 Arial, sans-serif;
+}
+
+.googleauth-account-panel__desc {
+    margin: 0 0 14px;
+    color: #374151;
+}
+
+.googleauth-account-panel__hint {
+    margin: 0 0 12px;
+    color: #64748b;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.googleauth-account-panel__warning {
+    margin: 14px 0 0;
+    color: #92400e;
+}
+
+.googleauth-account-panel__notice {
+    margin: 0 0 14px;
+    padding: 12px 14px;
+    border: 1px solid #bfdbfe;
+    border-radius: 10px;
+    background: #eff6ff;
+    color: #1e3a8a;
+}
+
+.googleauth-account-panel__status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: #ecfdf5;
+    color: #065f46;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.googleauth-account-panel__dot {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #10b981;
+}
+
+.googleauth-account-panel__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+}
+
+.googleauth-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 40px;
+    margin: 0;
+    padding: 9px 16px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font: 600 14px/1.35 Arial, sans-serif;
+    text-align: center;
+    text-decoration: none !important;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+
+.googleauth-btn:focus-visible,
+.googleauth-account-panel summary:focus-visible,
+.googleauth-account-field input:focus-visible,
+.googleauth-account-check input:focus-visible {
+    outline: 3px solid #2563eb;
+    outline-offset: 2px;
+}
+
+.googleauth-btn--primary {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #fff !important;
+}
+
+.googleauth-btn--primary:hover {
+    border-color: #1d4ed8;
+    background: #1d4ed8;
+    color: #fff !important;
+}
+
+.googleauth-btn--secondary {
+    border-color: #cbd5e1;
+    background: #fff;
+    color: #1f2937 !important;
+}
+
+.googleauth-btn--secondary:hover {
+    border-color: #94a3b8;
+    background: #f8fafc;
+}
+
+.googleauth-btn--danger-outline {
+    border-color: #fca5a5;
+    background: #fff;
+    color: #b91c1c !important;
+}
+
+.googleauth-btn--danger-outline:hover {
+    border-color: #ef4444;
+    background: #fef2f2;
+}
+
+.googleauth-btn--link {
+    min-height: 0;
+    padding: 8px 10px;
+    background: transparent;
+    color: #1d4ed8 !important;
+    text-decoration: underline !important;
+}
+
+.googleauth-account-panel__manage {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid #e5e7eb;
+}
+
+.googleauth-account-panel__manage > summary {
+    display: inline-block;
+    color: #1d4ed8;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.googleauth-account-panel__manage-body {
+    margin-top: 12px;
+    padding: 16px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f8fafc;
+}
+
+.googleauth-account-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.googleauth-account-form--unlink {
+    align-items: flex-start;
+    flex-direction: column;
+}
+
+.googleauth-account-field {
+    display: flex;
+    flex: 1 1 220px;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.googleauth-account-field label {
+    color: #374151;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.googleauth-account-field input[type="password"] {
+    width: 100%;
+    min-height: 40px;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    color: #111827;
+    font: inherit;
+}
+
+.googleauth-account-divider {
+    margin: 16px 0;
+    border: 0;
+    border-top: 1px dashed #cbd5e1;
+}
+
+.googleauth-account-reauth {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.googleauth-account-reauth > .googleauth-account-form {
+    flex: 1 1 240px;
+}
+
+.googleauth-account-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 0;
+    color: #374151;
+    font-size: 13px;
+    line-height: 1.45;
+    cursor: pointer;
+}
+
+.googleauth-account-check input[type="checkbox"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    accent-color: #b91c1c;
+}
+
+.googleauth-standalone {
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    margin: 0;
+    padding: 24px;
+    background: linear-gradient(160deg, #eef2ff, #f8fafc 55%, #ecfeff);
+    color: #1f2937;
+    font: 16px/1.55 Arial, sans-serif;
+}
+
+.googleauth-standalone__card {
+    width: min(100%, 560px);
+    padding: 34px 30px;
+    border: 1px solid #d9dee8;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 18px 50px rgba(15, 23, 42, .14);
+    text-align: start;
+}
+
+.googleauth-standalone__brand {
+    margin-bottom: 14px;
+}
+
+.googleauth-standalone__brand .googleauth-account-panel__logo {
+    width: 34px;
+    height: 34px;
+}
+
+.googleauth-standalone__card h1 {
+    margin: 0 0 14px;
+    color: #111827;
+    font: 700 26px/1.25 Arial, sans-serif;
+}
+
+.googleauth-standalone__message {
+    margin: 0 0 12px;
+    color: #374151;
+}
+
+.googleauth-standalone__hint {
+    margin: 0 0 24px;
+    color: #64748b;
+    font-size: 14px;
+}
+
+.googleauth-standalone__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.googleauth-standalone__actions .googleauth-btn {
+    min-height: 44px;
+    padding: 11px 20px;
+    font-size: 15px;
+}
+
+@media (max-width: 480px) {
+    .googleauth-account-panel {
+        margin: 16px 0;
+        padding: 18px 16px;
+    }
+
+    .googleauth-account-panel__actions .googleauth-btn,
+    .googleauth-account-form > .googleauth-btn {
+        width: 100%;
+    }
+
+    .googleauth-standalone {
+        padding: 14px;
+    }
+
+    .googleauth-standalone__card {
+        padding: 26px 20px;
+    }
+
+    .googleauth-standalone__actions .googleauth-btn {
+        width: 100%;
+    }
+}

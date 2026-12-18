@@ -5,12 +5,12 @@
         <description>Google Auth package for Joomla; main system plugin and authentication bridge.</description>
         <element>pkg_googleauth</element>
         <type>package</type>
-        <version>1.10.3</version>
-        <infourl title="Release notes">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/tag/v1.10.3</infourl>
+        <version>1.11.0</version>
+        <infourl title="Release notes">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/tag/v1.11.0</infourl>
         <downloads>
-            <downloadurl type="full" format="zip">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/download/v1.10.3/Google-Auth-Login-Joomla-Package-1.10.3.zip</downloadurl>
+            <downloadurl type="full" format="zip">https://github.com/TommiLin/Google-Auth-Login-Joomla-Plugin/releases/download/v1.11.0/Google-Auth-Login-Joomla-Package-1.11.0.zip</downloadurl>
         </downloads>
-        <sha256>d0ce87e44dc46881f2d86305efd6a2b7495f4d5396468de7d808aaca76489d47</sha256>
+        <sha256>756acc202ea37cf1430be39978912d4e49a2049b169a0e6eb8c5e97d90628794</sha256>
         <targetplatform name="joomla" version="(4\.4|5\.[0-9]+|6\.[0-9]+).*" regexp="1" />
         <php_minimum>8.1</php_minimum>
         <maintainer>TommiLin</maintainer>

@@ -24,6 +24,7 @@ use Joomla\CMS\User\UserFactoryInterface;
 use Joomla\CMS\User\UserHelper;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Plugin\PluginHelper;
+use Joomla\Plugin\System\Googleauth\Service\IdentityConflictException;
 use Joomla\Plugin\System\Googleauth\Service\IdentityRepository;
 use Joomla\Database\DatabaseAwareTrait;
 use Joomla\Event\SubscriberInterface;
@@ -36,6 +37,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
 
     private const STATE_KEY = 'googleauth.oauth_state';
     private const PENDING_CONSENT_KEY = 'googleauth.pending_consent';
+    private const PENDING_LINK_KEY = 'googleauth.pending_link';
     private const GOOGLE_SUB_PARAM = 'googleauth_sub';
     private const PRIVACY_PARAM = 'google_privacy_accepted';
     private const MAX_STATES = 10;
@@ -68,7 +70,11 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
         if (!$app->isClient('site')) {
             return;
         }
+        if ($this->cancelPendingLink()) {
+            return;
+        }
         if ($app->getSession()->get(self::PENDING_CONSENT_KEY)
+            || $app->getSession()->get(self::PENDING_LINK_KEY)
             || $app->getSession()->get('googleauth.completion')) {
             $this->disableCaching();
         }
@@ -91,6 +97,9 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             return;
         }
         if ($this->injectPendingConsent()) {
+            return;
+        }
+        if ($this->injectLinkRequiredNotice()) {
             return;
         }
         $user = $app->getIdentity();
@@ -222,6 +231,10 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
     {
         $this->disableCaching();
         $task = $this->getApplication()->input->getCmd('task');
+        if ($task === 'account') {
+            $this->handleAccountAction();
+            return;
+        }
         if ($task === 'start' || $task === 'link') {
             $this->startOauth($task === 'link');
             return;
@@ -245,16 +258,17 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             return;
         }
         $returnUrl = $this->safeReturnUrl((string) ($attempt['return_url'] ?? ''));
+        $attemptReturn = $this->attemptReturn($attempt);
         $oauthError = $input->getString('error', '');
         if ($oauthError !== '') {
             $safeError = preg_match('/^[a-z_]{1,64}$/D', $oauthError) ? $oauthError : 'unknown';
             $this->log('warning', 'oauth_callback', 'Google authorization error: ' . $safeError);
             $key = $oauthError === 'access_denied' ? 'ERR_CANCELLED' : 'ERR_GOOGLE';
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_' . $key), 'warning');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_' . $key), 'warning');
             return;
         }
         if ($code === '') {
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_STATE'), 'warning');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_STATE'), 'warning');
             return;
         }
         $identity = $app->getIdentity();
@@ -270,7 +284,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
 
         if ($clientId === '' || $clientSecret === '') {
             $this->log('error', 'oauth_callback', 'Missing client_id or client_secret configuration');
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONFIG'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONFIG'), 'error');
             return;
         }
 
@@ -291,7 +305,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             $tokenData = json_decode($tokenResponse->body, true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
             $this->log('error', 'token_exchange', 'Transport/JSON error: ' . get_class($e));
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONNECT'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_CONNECT'), 'error');
             return;
         }
 
@@ -302,7 +316,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
                 'Rejected, HTTP ' . (method_exists($tokenResponse, 'getStatusCode') ? $tokenResponse->getStatusCode() : ($tokenResponse->code ?? 0))
                 . ': ' . (string) ($tokenData['error'] ?? 'unknown')
             );
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_TOKEN_REJECTED'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_TOKEN_REJECTED'), 'error');
             return;
         }
 
@@ -314,7 +328,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             $profile = json_decode($profileResponse->body, true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable $e) {
             $this->log('error', 'userinfo_fetch', 'Transport/JSON error: ' . get_class($e));
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_FETCH'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_FETCH'), 'error');
             return;
         }
 
@@ -324,7 +338,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
                 'userinfo_fetch',
                 'Rejected, HTTP ' . (method_exists($profileResponse, 'getStatusCode') ? $profileResponse->getStatusCode() : ($profileResponse->code ?? 0))
             );
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_REJECTED'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PROFILE_REJECTED'), 'error');
             return;
         }
 
@@ -335,26 +349,63 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
 
         if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !$emailVerified || $googleId === '') {
             $this->log('warning', 'userinfo_fetch', 'Email unverified or missing sub claim');
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_UNVERIFIED'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_UNVERIFIED'), 'error');
             return;
         }
 
+        $linkAction = (string) ($attempt['link_action'] ?? 'login');
+        if (!in_array($linkAction, ['link', 'replace', 'unlink', 'replace_reauth'], true)) {
+            $linkAction = 'link';
+        }
         if ($linkUserId > 0) {
-            $this->finishAccountLink($linkUserId, $googleId, $avatarUrl, $returnUrl);
+            if ($linkAction === 'unlink' || $linkAction === 'replace_reauth') {
+                $this->finishAccountConfirmation($linkUserId, $linkAction, $googleId, $returnUrl);
+            } else {
+                $this->finishAccountLink($linkUserId, $googleId, $avatarUrl, $returnUrl, $linkAction === 'replace');
+            }
             return;
         }
 
         try {
-            $result = $this->resolveGoogleAccount($email, (string) ($profile['name'] ?? ''), $googleId, $avatarUrl);
+            $result = $this->resolveGoogleAccount($email, $googleId);
         } catch (\Throwable $e) {
             $this->log('error', 'resolve_account', get_class($e));
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PREPARE_USER'), 'error');
+            $this->redirectTo($attemptReturn, $this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_PREPARE_USER'), 'error');
             return;
         }
 
-        if ($result === null) {
-            $this->log('warning', 'resolve_account', 'Email already linked to a different Google account');
-            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_LINKED'), 'error');
+        if ($result['type'] === 'link_required') {
+            $owner = $result['user'];
+            if (!$this->canAccessSite($owner)) {
+                $key = (bool) $app->get('offline', false) ? 'ERR_OFFLINE' : 'ERR_LOGIN_DENIED';
+                $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_' . $key), 'warning');
+                return;
+            }
+            if ($this->canAutoLinkAccount($owner)) {
+                if (PluginHelper::isEnabled('authentication', 'googleauthbridge')) {
+                    $this->log('info', 'resolve_account', 'Email matches user #' . $owner->id . ' with no Google link; auto-link allowed (' . $this->autoLinkMode() . ')');
+                    $this->autoLinkExistingAccount($owner, $googleId, $avatarUrl, $returnUrl);
+                    return;
+                }
+                $this->log('warning', 'resolve_account', 'Auto-link skipped for user #' . $owner->id . ': authentication bridge is disabled');
+            }
+            $reason = $this->autoLinkMode() === 'no_admins'
+                ? 'auto-link is forbidden for administrator accounts'
+                : 'auto-link denied for everyone';
+            $this->log('info', 'resolve_account', 'Email matches user #' . $owner->id . ' with no Google link; local sign-in required (' . $reason . ')');
+            $this->beginPendingLink($owner, $email, $googleId, $returnUrl);
+            return;
+        }
+
+        if ($result['type'] === 'other_google') {
+            $this->log('warning', 'resolve_account', 'Email matches user #' . $result['user']->id . ', which is linked to a different Google account');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_LINKED_OTHER'), 'error');
+            return;
+        }
+
+        if ($result['type'] === 'ambiguous_email') {
+            $this->log('error', 'resolve_account', 'Multiple user accounts share the verified Google email');
+            $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_AMBIGUOUS'), 'error');
             return;
         }
 
@@ -431,18 +482,32 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
      *
      * @return array{type:'existing', user: User, requiresConsent: bool, renewalReason: ?string}
      *       | array{type:'new', requiresConsent: bool}
-     *       | null   (email already linked to a different Google account)
+     *       | array{type:'link_required', user: User}
+     *       | array{type:'other_google', user: User}
+     *       | array{type:'ambiguous_email'}
      */
-    private function resolveGoogleAccount(string $email, string $name, string $googleId, string $avatarUrl = ''): ?array
+    private function resolveGoogleAccount(string $email, string $googleId): array
     {
         $user = $this->findUserByGoogleId($googleId);
         if ($user !== null) {
             return $this->describeExistingAccount($user);
         }
-        // Matching email never grants access to an existing account.
-        if ($this->findUserByEmail($email) !== null) {
-            return null;
+
+        // A matching email never grants access by itself: the callback either applies the
+        // explicit auto-link policy or shows the sign-in-to-link warning. Classify the local
+        // account so it can choose the correct next step instead of one generic error.
+        $emailUsers = $this->findUsersByEmail($email);
+        if (count($emailUsers) === 1) {
+            $owner = $emailUsers[0];
+            $linked = $this->identities()->byUser((int) $owner->id);
+            return $linked === null
+                ? ['type' => 'link_required', 'user' => $owner]
+                : ['type' => 'other_google', 'user' => $owner];
         }
+        if (count($emailUsers) > 1) {
+            return ['type' => 'ambiguous_email'];
+        }
+
         if (!(bool) ComponentHelper::getParams('com_users')->get('allowUserRegistration', 0)) {
             throw new \RuntimeException('Site registration is disabled');
         }
@@ -612,7 +677,7 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
     }
 
     /**
-     * @param array{user_id:int, google_id?:string, new_user?:array, renewal_reason?:?string} $subject
+     * @param array{user_id:int, google_id?:string, avatar_url?:string, new_user?:array, renewal_reason?:?string, auto_link?:bool} $subject
      */
     private function beginConsent(array $subject, string $returnUrl = ''): void
     {
@@ -627,6 +692,9 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
             'created_at' => time(),
             'return_url' => $this->safeReturnUrl($returnUrl),
             'link_only' => !empty($subject['link_only']),
+            'replace_identity' => !empty($subject['replace_identity']),
+            'previous_sub' => (string) ($subject['previous_sub'] ?? ''),
+            'auto_link' => !empty($subject['auto_link']),
             'terms_version' => $this->currentTermsVersion(),
             'privacy_version' => $this->currentPrivacyVersion(),
             'language_tag' => $this->messageLanguage ?? \Joomla\Plugin\System\Googleauth\Service\PluginMessages::canonicalTag($this->getApplication()->getLanguage()->getTag()),
@@ -738,7 +806,19 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
                 if ((int) $user->id !== $userId || !$this->canAccessSite($user)) {
                     throw new \RuntimeException('Account is unavailable');
                 }
-                $this->saveGoogleAuthData($userId, $googleId, $consentParam);
+                if (!empty($pending['replace_identity'])) {
+                    $this->identities()->replace(
+                        $userId,
+                        $googleId,
+                        $consentParam,
+                        (string) ($pending['previous_sub'] ?? '')
+                    );
+                } else {
+                    $this->saveGoogleAuthData($userId, $googleId, $consentParam);
+                    if (!empty($pending['auto_link'])) {
+                        $this->log('info', 'auto_link', 'Linked Google identity to user #' . $userId . ' after matching-email consent (' . $this->autoLinkMode() . ')');
+                    }
+                }
 
                 try {
                     $this->syncCommunityBuilderUser((int) $user->id, (string) ($pending['avatar_url'] ?? ''));
@@ -747,6 +827,18 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
                     $this->log('error', 'cb_sync', 'CB profile sync failed for user #' . $user->id . ': ' . get_class($e));
                 }
             }
+        } catch (IdentityConflictException $e) {
+            $session->clear(self::PENDING_CONSENT_KEY);
+            $key = match ($e->getReason()) {
+                IdentityConflictException::GOOGLE_IN_USE => 'PLG_SYSTEM_GOOGLEAUTH_ERR_LINK_GOOGLE_IN_USE',
+                IdentityConflictException::ACCOUNT_ALREADY_LINKED => !empty($pending['auto_link'])
+                    ? 'PLG_SYSTEM_GOOGLEAUTH_ERR_EMAIL_LINKED_OTHER'
+                    : 'PLG_SYSTEM_GOOGLEAUTH_ERR_LINK_ACCOUNT_OTHER',
+                default => 'PLG_SYSTEM_GOOGLEAUTH_ERR_LINK_FAILED',
+            };
+            $this->log('warning', 'consent', 'Identity conflict after consent: ' . $e->getReason());
+            $this->redirectTo($returnUrl, $this->pluginText($key), 'warning');
+            return;
         } catch (\Throwable $e) {
             $this->log('error', 'consent', get_class($e));
             $session->clear(self::PENDING_CONSENT_KEY);
@@ -756,7 +848,10 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
 
         $session->clear(self::PENDING_CONSENT_KEY);
         if (!empty($pending['link_only'])) {
-            $app->enqueueMessage($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_MSG_LINKED'), 'message');
+            $messageKey = !empty($pending['replace_identity'])
+                ? 'PLG_SYSTEM_GOOGLEAUTH_MSG_RELINKED'
+                : 'PLG_SYSTEM_GOOGLEAUTH_MSG_LINKED';
+            $app->enqueueMessage($this->pluginText($messageKey), 'message');
             $app->redirect($this->safeReturnUrl($returnUrl));
             return;
         }
@@ -764,6 +859,11 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
         if (!$this->loginUser($user)) {
             $this->redirectHome($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_ERR_LOGIN_DENIED'), 'error');
             return;
+        }
+
+        if ($isExistingUser && !empty($pending['auto_link'])) {
+            $session->clear(self::PENDING_LINK_KEY);
+            $app->enqueueMessage($this->pluginText('PLG_SYSTEM_GOOGLEAUTH_MSG_AUTO_LINKED'), 'message');
         }
 
         $this->log('info', 'login', 'User #' . $user->id . ' logged in after consent');
@@ -895,15 +995,24 @@ class Googleauth extends CMSPlugin implements SubscriberInterface
         return $user;
     }
 
-    private function findUserByEmail(string $email): ?User
+    /** @return User[] */
+    private function findUsersByEmail(string $email): array
     {
         $db = $this->getDatabase();
         $query = $db->getQuery(true)
             ->select($db->quoteName('id'))
             ->from($db->quoteName('#__users'))
-            ->where($db->quoteName('email') . ' = ' . $db->quote($email));
-        $userId = (int) $db->setQuery($query)->loadResult();
-        return $userId > 0 ? $this->loadUser($userId) : null;
+            ->where($db->quoteName('email') . ' = ' . $db->quote($email))
+            ->order($db->quoteName('id'));
+        $ids = $db->setQuery($query)->loadColumn() ?: [];
+        $users = [];
+        foreach ($ids as $id) {
+            $user = $this->loadUser((int) $id);
+            if ((int) $user->id === (int) $id) {
+                $users[] = $user;
+            }
+        }
+        return $users;
     }
 
     private function makeUniqueUsername(string $email): string

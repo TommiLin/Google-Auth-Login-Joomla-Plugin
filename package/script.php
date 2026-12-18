@@ -10,7 +10,7 @@ final class Pkg_googleauthInstallerScript
     public function preflight(string $type, InstallerAdapter $parent): bool
     {
         if ($type !== 'uninstall' && (version_compare(JVERSION, '4.4.0', '<') || PHP_VERSION_ID < 80100)) {
-            Factory::getApplication()->enqueueMessage('Google Auth 1.10.3 requires Joomla 4.4, 5 or 6 and PHP 8.1 or newer.', 'error');
+            Factory::getApplication()->enqueueMessage('Google Auth 1.11.0 requires Joomla 4.4, 5 or 6 and PHP 8.1 or newer.', 'error');
             return false;
         }
         return true;

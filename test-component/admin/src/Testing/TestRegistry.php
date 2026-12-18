@@ -12,7 +12,7 @@ namespace TommiLin\Component\GoogleAuthTests\Administrator\Testing;
 
 final class TestRegistry
 {
-    public const TOOL_VERSION = '1.1.0';
+    public const TOOL_VERSION = '1.2.0';
 
     /** @return array<int, class-string> */
     private static function suites(): array

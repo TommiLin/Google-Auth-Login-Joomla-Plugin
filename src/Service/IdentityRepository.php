@@ -30,13 +30,15 @@ final class IdentityRepository
     public function assertAvailable(int $userId, string $sub): void
     {
         if ($userId <= 0 || $sub === '' || strlen($sub) > 255) {
-            throw new \RuntimeException('Invalid identity');
+            throw new \InvalidArgumentException('Invalid identity');
         }
         $owner = $this->userIdForSub($sub);
+        if ($owner > 0 && $owner !== $userId) {
+            throw new IdentityConflictException(IdentityConflictException::GOOGLE_IN_USE);
+        }
         $current = $this->byUser($userId);
-        if (($owner > 0 && $owner !== $userId)
-            || ($current && !hash_equals((string) $current['google_sub'], $sub))) {
-            throw new \RuntimeException('Identity already linked');
+        if ($current && !hash_equals((string) $current['google_sub'], $sub)) {
+            throw new IdentityConflictException(IdentityConflictException::ACCOUNT_ALREADY_LINKED);
         }
     }
 
@@ -56,6 +58,60 @@ final class IdentityRepository
                 ->where($this->db->quoteName('user_id') . ' = ' . $userId)
                 ->where($this->db->quoteName('google_sub') . ' = ' . $this->db->quote($sub));
             $this->db->setQuery($query)->execute();
+        }
+    }
+
+    /**
+     * Replaces the Google identity of an existing link without touching consent or welcome counters.
+     * An optional expected sub prevents a concurrent change from being overwritten.
+     */
+    public function replace(int $userId, string $newSub, ?string $consent = null, string $expectedSub = ''): void
+    {
+        if ($userId <= 0 || $newSub === '' || strlen($newSub) > 255) {
+            throw new \InvalidArgumentException('Invalid identity');
+        }
+        $current = $this->byUser($userId);
+        if (!$current) {
+            throw new IdentityConflictException(IdentityConflictException::NOT_LINKED);
+        }
+        $oldSub = (string) $current['google_sub'];
+        if ($expectedSub !== '' && !hash_equals($oldSub, $expectedSub)) {
+            throw new IdentityConflictException(IdentityConflictException::NOT_LINKED);
+        }
+        if (hash_equals($oldSub, $newSub)) {
+            if ($consent !== null) {
+                $this->link($userId, $newSub, $consent);
+            }
+            return;
+        }
+        $owner = $this->userIdForSub($newSub);
+        if ($owner > 0 && $owner !== $userId) {
+            throw new IdentityConflictException(IdentityConflictException::GOOGLE_IN_USE);
+        }
+        $query = $this->db->getQuery(true)->update($this->db->quoteName('#__googleauth_identities'))
+            ->set($this->db->quoteName('google_sub') . ' = ' . $this->db->quote($newSub))
+            ->where($this->db->quoteName('user_id') . ' = ' . $userId)
+            ->where($this->db->quoteName('google_sub') . ' = ' . $this->db->quote($oldSub));
+        if ($consent !== null) {
+            $query->set($this->db->quoteName('consent_record') . ' = ' . $this->db->quote($consent));
+        }
+        $this->db->setQuery($query)->execute();
+        if ((int) $this->db->getAffectedRows() !== 1) {
+            throw new IdentityConflictException(IdentityConflictException::NOT_LINKED);
+        }
+    }
+
+    /** Removes a user's Google link. An optional expected sub protects against races. */
+    public function deleteByUser(int $userId, string $expectedSub = ''): void
+    {
+        $query = $this->db->getQuery(true)->delete($this->db->quoteName('#__googleauth_identities'))
+            ->where($this->db->quoteName('user_id') . ' = ' . $userId);
+        if ($expectedSub !== '') {
+            $query->where($this->db->quoteName('google_sub') . ' = ' . $this->db->quote($expectedSub));
+        }
+        $this->db->setQuery($query)->execute();
+        if ((int) $this->db->getAffectedRows() < 1) {
+            throw new IdentityConflictException(IdentityConflictException::NOT_LINKED);
         }
     }
 
